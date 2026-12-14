@@ -2,6 +2,13 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.9.0] - 2026-12-15
+### Added
+- **Mic, Camera & Call Notifications (`PermissionRequested`):** Native WebView2 permission handler automatically granting microphone, camera, notifications, and clipboard access for WhatsApp, Messenger, Discord & Teams voice/video calls (toggleable in *Settings → General*).
+- **Mark as Read:** Clear unread badges and tray red dots for any service from the right-click menu, *Customize…* modal, or clickable unread pills in *Settings → Services*.
+- **Always on Top, Flash Taskbar on New Message & Confirm Dialog on Quit:** New native window & safety controls in *Settings → General*.
+- **Disk Hygiene:** Cleaned accumulated debug build cache (~16+ GB reclaimed).
+
 ## [0.8.1] - 2026-12-15
 ### Fixed
 - **Smooth Live Sidebar Dragging & Proportional Icon Scaling:** Temporarily lifts the child webview overlay during edge-dragging so WebView2 never steals mouse events; sidebar width and icon sizes now stretch smoothly in real time.

@@ -44,6 +44,10 @@ let state: AppStateSnapshot = {
     defaultDarkMode: "native-dark",
     adblockEnabled: true,
     minimizeToTray: true,
+    alwaysOnTop: false,
+    flashTaskbarOnUnread: true,
+    allowMediaCalls: true,
+    confirmOnQuit: false,
     launchOnStartup: false,
     startMinimized: false,
     globalMute: false,
@@ -56,7 +60,7 @@ let state: AppStateSnapshot = {
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.8.0",
+  version: "0.9.0",
   blockedRequests: 0,
   unreadCounts: {},
   sleepingIds: [],
@@ -105,12 +109,17 @@ const svcEditDividerEl = document.getElementById("svc-edit-divider") as HTMLInpu
 const btnDndEl = document.getElementById("btn-dnd")!;
 const sidebarResizerEl = document.getElementById("sidebar-resizer")!;
 const modalQuickEl = document.getElementById("modal-quick")!;
+const modalQuitEl = document.getElementById("modal-quit")!;
 const quickInputEl = document.getElementById("quick-input") as HTMLInputElement;
 const quickResultsEl = document.getElementById("quick-results")!;
 
 const modalSettingsEl = document.getElementById("modal-settings")!;
 const setLaunchStartupEl = document.getElementById("set-launch-startup") as HTMLInputElement;
 const setStartMinimizedEl = document.getElementById("set-start-minimized") as HTMLInputElement;
+const setAllowMediaEl = document.getElementById("set-allow-media") as HTMLInputElement;
+const setAlwaysOnTopEl = document.getElementById("set-always-on-top") as HTMLInputElement;
+const setFlashTaskbarEl = document.getElementById("set-flash-taskbar") as HTMLInputElement;
+const setConfirmQuitEl = document.getElementById("set-confirm-quit") as HTMLInputElement;
 const setMinimizeTrayEl = document.getElementById("set-minimize-tray") as HTMLInputElement;
 const setGlobalMuteEl = document.getElementById("set-global-mute") as HTMLInputElement;
 const btnTestBadgeEl = document.getElementById("btn-test-badge")!;
@@ -162,6 +171,7 @@ function anyOverlayOpen(): boolean {
     !modalServiceEl.classList.contains("hidden") ||
     !modalSettingsEl.classList.contains("hidden") ||
     !modalQuickEl.classList.contains("hidden") ||
+    !modalQuitEl.classList.contains("hidden") ||
     !contextMenuEl.classList.contains("hidden")
   );
 }
@@ -171,6 +181,7 @@ async function closeAllOverlays() {
   modalServiceEl.classList.add("hidden");
   modalSettingsEl.classList.add("hidden");
   modalQuickEl.classList.add("hidden");
+  modalQuitEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   editingServiceId = null;
   await setOverlayOpen(false);
@@ -517,6 +528,10 @@ function rgbMatchesHex(rgb: string, hex: string): boolean {
 function renderSettingsModal() {
   setLaunchStartupEl.checked = state.settings.launchOnStartup;
   setStartMinimizedEl.checked = state.settings.startMinimized;
+  setAllowMediaEl.checked = state.settings.allowMediaCalls !== false;
+  setAlwaysOnTopEl.checked = Boolean(state.settings.alwaysOnTop);
+  setFlashTaskbarEl.checked = state.settings.flashTaskbarOnUnread !== false;
+  setConfirmQuitEl.checked = Boolean(state.settings.confirmOnQuit);
   setMinimizeTrayEl.checked = state.settings.minimizeToTray;
   setGlobalMuteEl.checked = state.settings.globalMute;
   const paused = isPausedNow();
@@ -613,13 +628,19 @@ function renderSettingsModal() {
         </div>
         <div class="svc-row-badges">
           ${svc.group ? `<span class="group-pill-inline">${svc.group}</span>` : ""}
-          ${unread > 0 ? `<span class="unread-pill-inline">${unread} unread</span>` : ""}
-          <button class="ghost-btn">Customize</button>
+          ${unread > 0 ? `<button class="unread-pill-inline" data-mark-read="${svc.id}" title="Click to mark as read">${unread} unread ×</button>` : ""}
+          <button class="ghost-btn" data-customize="${svc.id}">Customize</button>
         </div>
       `;
-      row.querySelector("button")!.addEventListener("click", () => {
+      row.querySelector(`[data-customize="${svc.id}"]`)!.addEventListener("click", () => {
         void openServiceSettingsModal(svc.id);
       });
+      const markBtn = row.querySelector(`[data-mark-read="${svc.id}"]`);
+      if (markBtn) {
+        markBtn.addEventListener("click", () => {
+          void invoke("mark_service_read", { id: svc.id });
+        });
+      }
       settingsServiceListEl.appendChild(row);
     }
   }
@@ -672,7 +693,27 @@ async function showContextMenu(items: MenuEntry[], x: number, y: number) {
 
 async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number) {
   const isSleeping = state.sleepingIds.includes(svc.id);
+  const unread = state.unreadCounts[svc.id] || 0;
   const entries: MenuEntry[] = [
+    ...(unread > 0
+      ? [
+          {
+            label: `Mark as read (${unread})`,
+            onClick: async () => {
+              await closeAllOverlays();
+              await invoke("mark_service_read", { id: svc.id });
+            },
+          },
+        ]
+      : [
+          {
+            label: "Mark as read",
+            onClick: async () => {
+              await closeAllOverlays();
+              await invoke("mark_service_read", { id: svc.id });
+            },
+          },
+        ]),
     {
       label: isSleeping ? "Wake service" : "Put to sleep (free RAM)",
       onClick: async () => {
@@ -855,10 +896,14 @@ document.querySelectorAll("[data-close]").forEach((btn) => {
   btn.addEventListener("click", () => void closeAllOverlays());
 });
 
-[modalAddEl, modalServiceEl, modalSettingsEl, modalQuickEl].forEach((backdrop) => {
+[modalAddEl, modalServiceEl, modalSettingsEl, modalQuickEl, modalQuitEl].forEach((backdrop) => {
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) void closeAllOverlays();
   });
+});
+
+document.getElementById("btn-confirm-quit-yes")!.addEventListener("click", () => {
+  void invoke("quit_app");
 });
 
 // Search & Custom URL form
@@ -923,6 +968,13 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
   renderSidebar();
 });
 
+document.getElementById("svc-btn-mark-read")!.addEventListener("click", async () => {
+  if (!editingServiceId) return;
+  const id = editingServiceId;
+  await invoke("mark_service_read", { id });
+  await closeAllOverlays();
+});
+
 document.getElementById("svc-btn-reload")!.addEventListener("click", async () => {
   if (!editingServiceId) return;
   const id = editingServiceId;
@@ -973,6 +1025,18 @@ setLaunchStartupEl.addEventListener("change", () => {
 });
 setStartMinimizedEl.addEventListener("change", () => {
   void saveSettingsPatch({ startMinimized: setStartMinimizedEl.checked });
+});
+setAllowMediaEl.addEventListener("change", () => {
+  void saveSettingsPatch({ allowMediaCalls: setAllowMediaEl.checked });
+});
+setAlwaysOnTopEl.addEventListener("change", () => {
+  void saveSettingsPatch({ alwaysOnTop: setAlwaysOnTopEl.checked });
+});
+setFlashTaskbarEl.addEventListener("change", () => {
+  void saveSettingsPatch({ flashTaskbarOnUnread: setFlashTaskbarEl.checked });
+});
+setConfirmQuitEl.addEventListener("change", () => {
+  void saveSettingsPatch({ confirmOnQuit: setConfirmQuitEl.checked });
 });
 setMinimizeTrayEl.addEventListener("change", () => {
   void saveSettingsPatch({ minimizeToTray: setMinimizeTrayEl.checked });
@@ -1431,6 +1495,13 @@ async function init() {
     if (!modalSettingsEl.classList.contains("hidden")) {
       renderSettingsModal();
     }
+  });
+
+  // Confirm quit dialog trigger from Rust when Confirm on Quit is enabled.
+  await listen("trelli://confirm-quit", async () => {
+    await closeAllOverlays();
+    modalQuitEl.classList.remove("hidden");
+    await setOverlayOpen(true);
   });
 }
 

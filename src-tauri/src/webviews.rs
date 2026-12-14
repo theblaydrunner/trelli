@@ -201,16 +201,21 @@ fn attach_native_hooks(
     app: AppHandle,
     service_id: String,
     adblocker: AdBlocker,
+    allow_media_calls: std::sync::Arc<std::sync::atomic::AtomicBool>,
     dark_mode: String,
 ) {
+    use std::sync::atomic::Ordering;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_13, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
         COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
-        WebResourceRequestedEventHandler,
+        PermissionRequestedEventHandler, WebResourceRequestedEventHandler,
     };
     use windows::core::{w, Interface, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -338,6 +343,32 @@ fn attach_native_hooks(
                     Ok(())
                 }));
             let _ = core.add_DocumentTitleChanged(&title_handler, &mut title_token);
+
+            // 5. Mic, Camera, Notifications & Clipboard Permissions for Voice/Video Calls
+            let mut perm_token = 0i64;
+            let perm_handler =
+                PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let mut kind = Default::default();
+                    if args.PermissionKind(&mut kind).is_ok() {
+                        let is_call_or_notif = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
+                        if is_call_or_notif {
+                            let state = if allow_media_calls.load(Ordering::Relaxed) {
+                                COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                            } else {
+                                COREWEBVIEW2_PERMISSION_STATE_DEFAULT
+                            };
+                            let _ = args.SetState(state);
+                        }
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_PermissionRequested(&perm_handler, &mut perm_token);
         }
     });
 }
@@ -348,15 +379,18 @@ fn attach_native_hooks(
     _app: AppHandle,
     _service_id: String,
     _adblocker: AdBlocker,
+    _allow_media_calls: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _dark_mode: String,
 ) {
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn ensure_service_webview(
     app: &AppHandle,
     service: &ServiceInstance,
     layout: &LayoutMetrics,
     adblocker: &AdBlocker,
+    allow_media_calls: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     open_external_in_browser: bool,
     visible: bool,
 ) -> Result<(), String> {
@@ -448,6 +482,7 @@ pub fn ensure_service_webview(
         app.clone(),
         service.id.clone(),
         adblocker.clone(),
+        allow_media_calls.clone(),
         service.dark_mode.clone(),
     );
 
@@ -480,6 +515,7 @@ pub fn sync_visibility(
     overlay_open: bool,
     layout: &LayoutMetrics,
     adblocker: &AdBlocker,
+    allow_media_calls: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     open_external_in_browser: bool,
 ) {
     let bounds = content_bounds(app, layout).ok();
@@ -505,8 +541,15 @@ pub fn sync_visibility(
                 let _ = wv.hide();
             }
         } else if is_active {
-            let _ =
-                ensure_service_webview(app, svc, layout, adblocker, open_external_in_browser, true);
+            let _ = ensure_service_webview(
+                app,
+                svc,
+                layout,
+                adblocker,
+                allow_media_calls,
+                open_external_in_browser,
+                true,
+            );
         }
     }
 }

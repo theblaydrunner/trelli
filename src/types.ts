@@ -56,6 +56,10 @@ export interface AppSettings {
   defaultDarkMode: DarkModePolicy;
   adblockEnabled: boolean;
   minimizeToTray: boolean;
+  alwaysOnTop: boolean;
+  flashTaskbarOnUnread: boolean;
+  allowMediaCalls: boolean;
+  confirmOnQuit: boolean;
   launchOnStartup: boolean;
   startMinimized: boolean;
   globalMute: boolean;

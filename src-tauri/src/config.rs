@@ -88,6 +88,14 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
     #[serde(default)]
+    pub always_on_top: bool,
+    #[serde(default = "default_true")]
+    pub flash_taskbar_on_unread: bool,
+    #[serde(default = "default_true")]
+    pub allow_media_calls: bool,
+    #[serde(default)]
+    pub confirm_on_quit: bool,
+    #[serde(default)]
     pub launch_on_startup: bool,
     #[serde(default)]
     pub start_minimized: bool,
@@ -178,6 +186,10 @@ impl Default for AppSettings {
             default_dark_mode: default_dark_mode(),
             adblock_enabled: true,
             minimize_to_tray: true,
+            always_on_top: false,
+            flash_taskbar_on_unread: true,
+            allow_media_calls: true,
+            confirm_on_quit: false,
             launch_on_startup: false,
             start_minimized: false,
             global_mute: false,

@@ -236,6 +236,7 @@
 
           <div class="modal-footer-split">
             <div class="footer-left">
+              <button id="svc-btn-mark-read" class="ghost-btn">Mark as read</button>
               <button id="svc-btn-reload" class="ghost-btn">Reload</button>
               <button id="svc-btn-remove" class="danger-btn">Remove</button>
             </div>
@@ -289,6 +290,50 @@
                 </div>
                 <label class="switch">
                   <input id="set-start-minimized" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Allow Microphone, Camera &amp; Call Notifications</div>
+                  <div class="setting-desc">Automatically allow mic/camera &amp; incoming call notifications for WhatsApp, Messenger, Discord &amp; Teams calls.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-allow-media" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Always on Top</div>
+                  <div class="setting-desc">Keep Trelli floating above other Windows apps.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-always-on-top" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Flash taskbar on new message</div>
+                  <div class="setting-desc">Highlight Trelli in the Windows taskbar when an unmuted message arrives while unfocused.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-flash-taskbar" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Confirm dialog on quit</div>
+                  <div class="setting-desc">Ask before fully exiting Trelli from the system tray or window close.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-confirm-quit" type="checkbox" />
                   <span class="slider"></span>
                 </label>
               </div>
@@ -704,6 +749,23 @@
           <input id="quick-input" class="quick-input" type="text" placeholder="Jump to a service or run a command…" autocomplete="off" />
         </div>
         <div id="quick-results" class="quick-results"></div>
+      </div>
+    </div>
+
+    <!-- Confirm Quit Modal -->
+    <div id="modal-quit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quit-modal-title">
+      <div class="modal modal-medium" style="width:min(390px,90vw)">
+        <div class="modal-header">
+          <h2 id="quit-modal-title">Quit Trelli?</h2>
+          <button class="close-btn" data-close="modal-quit" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <p class="pane-intro">Closing Trelli will disconnect your active background chats until you relaunch.</p>
+          <div class="modal-footer-split">
+            <button class="ghost-btn" data-close="modal-quit">Cancel</button>
+            <button id="btn-confirm-quit-yes" class="danger-btn">Quit Trelli</button>
+          </div>
+        </div>
       </div>
     </div>
 

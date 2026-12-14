@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WindowEvent};
 use url::Url;
 use uuid::Uuid;
 use webviews::LayoutMetrics;
@@ -27,6 +27,7 @@ struct AppStateInner {
     config: AppConfig,
     overlay_open: bool,
     adblocker: AdBlocker,
+    allow_media_calls: Arc<AtomicBool>,
     unread_counts: HashMap<String, u32>,
     sleeping_ids: HashSet<String>,
     last_active: HashMap<String, Instant>,
@@ -154,20 +155,37 @@ pub fn refresh_tray_and_badges(app: &AppHandle) {
 }
 
 pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
-    let changed = {
+    let (changed, should_flash) = {
         let state = app.state::<AppState>();
         let mut inner = state.inner.lock().expect("state lock poisoned");
         let prev = inner.unread_counts.get(service_id).copied().unwrap_or(0);
         if prev != count {
             inner.unread_counts.insert(service_id.to_string(), count);
-            true
+            let increased = count > prev;
+            let svc_silenced = inner.is_globally_silenced()
+                || inner
+                    .config
+                    .services
+                    .iter()
+                    .find(|s| s.id == service_id)
+                    .map(|s| s.muted || (inner.is_in_quiet_hours() && s.mute_during_quiet_hours))
+                    .unwrap_or(false);
+            let flash = increased && !svc_silenced && inner.config.settings.flash_taskbar_on_unread;
+            (true, flash)
         } else {
-            false
+            (false, false)
         }
     };
 
     if changed {
         refresh_tray_and_badges(app);
+        if should_flash {
+            if let Some(win) = app.get_window("main") {
+                if !win.is_focused().unwrap_or(false) {
+                    let _ = win.request_user_attention(Some(UserAttentionType::Informational));
+                }
+            }
+        }
     }
 }
 
@@ -234,7 +252,7 @@ async fn add_service(
 
     Url::parse(&normalized_url).map_err(|e| format!("Please enter a valid URL: {e}"))?;
 
-    let (service, services, active_id, sleeping, layout, adblocker, open_ext, snapshot) = {
+    let (service, services, active_id, sleeping, layout, adblocker, allow_media, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         // Share the low-RAM WebView2 engine for unique services; automatically isolate 2nd+ accounts!
         let has_duplicate = inner
@@ -271,12 +289,21 @@ async fn add_service(
             inner.sleeping_ids.clone(),
             inner.layout(),
             inner.adblocker.clone(),
+            inner.allow_media_calls.clone(),
             inner.config.settings.open_external_in_browser,
             inner.snapshot(&app),
         )
     };
 
-    webviews::ensure_service_webview(&app, &service, &layout, &adblocker, open_ext, true)?;
+    webviews::ensure_service_webview(
+        &app,
+        &service,
+        &layout,
+        &adblocker,
+        &allow_media,
+        open_ext,
+        true,
+    )?;
     webviews::sync_visibility(
         &app,
         &services,
@@ -285,6 +312,7 @@ async fn add_service(
         false,
         &layout,
         &adblocker,
+        &allow_media,
         open_ext,
     );
 
@@ -297,7 +325,7 @@ async fn switch_service(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppStateSnapshot, String> {
-    let (services, active_id, sleeping, overlay_open, layout, adblocker, open_ext, snapshot) = {
+    let (services, active_id, sleeping, overlay_open, layout, adblocker, allow_media, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         if !inner.config.services.iter().any(|s| s.id == id) {
             return Err("Service not found".into());
@@ -315,6 +343,7 @@ async fn switch_service(
             inner.overlay_open,
             inner.layout(),
             inner.adblocker.clone(),
+            inner.allow_media_calls.clone(),
             inner.config.settings.open_external_in_browser,
             inner.snapshot(&app),
         )
@@ -328,6 +357,7 @@ async fn switch_service(
         overlay_open,
         &layout,
         &adblocker,
+        &allow_media,
         open_ext,
     );
 
@@ -342,7 +372,7 @@ async fn sleep_service(
 ) -> Result<AppStateSnapshot, String> {
     webviews::close_service_webview(&app, &id);
 
-    let (services, active_id, sleeping, overlay_open, layout, adblocker, open_ext, snapshot) = {
+    let (services, active_id, sleeping, overlay_open, layout, adblocker, allow_media, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.sleeping_ids.insert(id.clone());
         if inner.config.active_service_id.as_deref() == Some(id.as_str()) {
@@ -361,6 +391,7 @@ async fn sleep_service(
             inner.overlay_open,
             inner.layout(),
             inner.adblocker.clone(),
+            inner.allow_media_calls.clone(),
             inner.config.settings.open_external_in_browser,
             inner.snapshot(&app),
         )
@@ -374,9 +405,15 @@ async fn sleep_service(
         overlay_open,
         &layout,
         &adblocker,
+        &allow_media,
         open_ext,
     );
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn mark_service_read(app: AppHandle, id: String) {
+    on_service_unread(&app, &id, 0);
 }
 
 #[tauri::command]
@@ -491,7 +528,7 @@ async fn remove_service(
 ) -> Result<AppStateSnapshot, String> {
     webviews::close_service_webview(&app, &id);
 
-    let (was_isolated, services, active_id, sleeping, overlay_open, layout, adblocker, open_ext, snapshot) = {
+    let (was_isolated, services, active_id, sleeping, overlay_open, layout, adblocker, allow_media, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         let was_isolated = inner
             .config
@@ -516,6 +553,7 @@ async fn remove_service(
             inner.overlay_open,
             inner.layout(),
             inner.adblocker.clone(),
+            inner.allow_media_calls.clone(),
             inner.config.settings.open_external_in_browser,
             inner.snapshot(&app),
         )
@@ -535,6 +573,7 @@ async fn remove_service(
         overlay_open,
         &layout,
         &adblocker,
+        &allow_media,
         open_ext,
     );
     refresh_tray_and_badges(&app);
@@ -568,17 +607,22 @@ async fn update_settings(
     settings.sidebar_width = settings.sidebar_width.clamp(40.0, 110.0);
     settings.icon_size = settings.icon_size.clamp(24.0, 64.0);
 
-    let (services, layout, custom_titlebar, launch_on_startup, start_minimized, snapshot) = {
+    let (services, layout, custom_titlebar, always_on_top, launch_on_startup, start_minimized, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.adblocker.set_enabled(settings.adblock_enabled);
+        inner
+            .allow_media_calls
+            .store(settings.allow_media_calls, Ordering::Relaxed);
         let launch = settings.launch_on_startup;
         let minimized = settings.start_minimized;
+        let aot = settings.always_on_top;
         inner.config.settings = settings;
         save_config(&app, &inner.config)?;
         (
             inner.config.services.clone(),
             inner.layout(),
             inner.config.settings.custom_titlebar,
+            aot,
             launch,
             minimized,
             inner.snapshot(&app),
@@ -589,6 +633,7 @@ async fn update_settings(
 
     if let Some(win) = app.get_window("main") {
         let _ = win.set_decorations(!custom_titlebar);
+        let _ = win.set_always_on_top(always_on_top);
     }
     webviews::resize_all(&app, &services, &layout);
     refresh_tray_and_badges(&app);
@@ -659,7 +704,7 @@ async fn set_overlay_open(
     state: State<'_, AppState>,
     open: bool,
 ) -> Result<(), String> {
-    let (services, active_id, sleeping, layout, adblocker, open_ext) = {
+    let (services, active_id, sleeping, layout, adblocker, allow_media, open_ext) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.overlay_open = open;
         (
@@ -668,6 +713,7 @@ async fn set_overlay_open(
             inner.sleeping_ids.clone(),
             inner.layout(),
             inner.adblocker.clone(),
+            inner.allow_media_calls.clone(),
             inner.config.settings.open_external_in_browser,
         )
     };
@@ -680,6 +726,7 @@ async fn set_overlay_open(
         open,
         &layout,
         &adblocker,
+        &allow_media,
         open_ext,
     );
     Ok(())
@@ -701,9 +748,12 @@ async fn import_config_json(
     let imported: AppConfig =
         serde_json::from_str(&json).map_err(|e| format!("Invalid Trelli backup JSON: {e}"))?;
 
-    let (services, active_id, sleeping, layout, adblocker, open_ext, custom_titlebar, snapshot) = {
+    let (services, active_id, sleeping, layout, adblocker, allow_media, open_ext, custom_titlebar, always_on_top, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.adblocker.set_enabled(imported.settings.adblock_enabled);
+        inner
+            .allow_media_calls
+            .store(imported.settings.allow_media_calls, Ordering::Relaxed);
         inner.config = imported;
         inner.sleeping_ids.clear();
         save_config(&app, &inner.config)?;
@@ -713,14 +763,17 @@ async fn import_config_json(
             inner.sleeping_ids.clone(),
             inner.layout(),
             inner.adblocker.clone(),
+            inner.allow_media_calls.clone(),
             inner.config.settings.open_external_in_browser,
             inner.config.settings.custom_titlebar,
+            inner.config.settings.always_on_top,
             inner.snapshot(&app),
         )
     };
 
     if let Some(win) = app.get_window("main") {
         let _ = win.set_decorations(!custom_titlebar);
+        let _ = win.set_always_on_top(always_on_top);
     }
     webviews::sync_visibility(
         &app,
@@ -730,6 +783,7 @@ async fn import_config_json(
         false,
         &layout,
         &adblocker,
+        &allow_media,
         open_ext,
     );
     refresh_tray_and_badges(&app);
@@ -774,9 +828,11 @@ pub fn run() {
             let active_id = config.active_service_id.clone();
             let open_ext = config.settings.open_external_in_browser;
             let custom_titlebar = config.settings.custom_titlebar;
+            let always_on_top = config.settings.always_on_top;
             let start_minimized = config.settings.start_minimized
                 || std::env::args().any(|a| a == "--minimized");
             let adblocker = AdBlocker::new(config.settings.adblock_enabled);
+            let allow_media_calls = Arc::new(AtomicBool::new(config.settings.allow_media_calls));
             let layout = LayoutMetrics {
                 sidebar_width: config.effective_sidebar_width(),
                 horizontal_height: config.effective_horizontal_height(),
@@ -795,6 +851,7 @@ pub fn run() {
                     config,
                     overlay_open: false,
                     adblocker: adblocker.clone(),
+                    allow_media_calls: allow_media_calls.clone(),
                     unread_counts: HashMap::new(),
                     sleeping_ids: HashSet::new(),
                     last_active,
@@ -854,8 +911,21 @@ pub fn run() {
                     }
                     "tray-quit" => {
                         let state = app.state::<AppState>();
-                        state.quitting.store(true, Ordering::SeqCst);
-                        app.exit(0);
+                        let confirm = {
+                            let inner = state.inner.lock().expect("state lock poisoned");
+                            inner.config.settings.confirm_on_quit
+                        };
+                        if confirm {
+                            if let Some(w) = app.get_window("main") {
+                                let _ = w.unminimize();
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
+                            let _ = app.emit("trelli://confirm-quit", ());
+                        } else {
+                            state.quitting.store(true, Ordering::SeqCst);
+                            app.exit(0);
+                        }
                     }
                     _ => {}
                 });
@@ -876,6 +946,7 @@ pub fn run() {
 
             if let Some(main_win) = app.get_window("main") {
                 let _ = main_win.set_decorations(!custom_titlebar);
+                let _ = main_win.set_always_on_top(always_on_top);
                 if start_minimized {
                     let _ = main_win.hide();
                 }
@@ -892,15 +963,24 @@ pub fn run() {
                     }
                     WindowEvent::CloseRequested { api, .. } => {
                         let state = evt_handle.state::<AppState>();
-                        let should_minimize = {
+                        if state.quitting.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let (should_minimize, confirm_quit) = {
                             let inner = state.inner.lock().expect("state lock poisoned");
-                            inner.config.settings.minimize_to_tray
+                            (
+                                inner.config.settings.minimize_to_tray,
+                                inner.config.settings.confirm_on_quit,
+                            )
                         };
-                        if should_minimize && !state.quitting.load(Ordering::SeqCst) {
+                        if should_minimize {
                             api.prevent_close();
                             if let Some(w) = evt_handle.get_window("main") {
                                 let _ = w.hide();
                             }
+                        } else if confirm_quit {
+                            api.prevent_close();
+                            let _ = evt_handle.emit("trelli://confirm-quit", ());
                         }
                     }
                     _ => {}
@@ -961,7 +1041,13 @@ pub fn run() {
             for svc in &services {
                 let is_active = active_id.as_deref() == Some(svc.id.as_str());
                 let _ = webviews::ensure_service_webview(
-                    &handle, svc, &layout, &adblocker, open_ext, is_active,
+                    &handle,
+                    svc,
+                    &layout,
+                    &adblocker,
+                    &allow_media_calls,
+                    open_ext,
+                    is_active,
                 );
             }
 
@@ -972,6 +1058,7 @@ pub fn run() {
             add_service,
             switch_service,
             sleep_service,
+            mark_service_read,
             update_service,
             set_service_zoom,
             reorder_services,
