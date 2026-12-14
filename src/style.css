@@ -205,9 +205,11 @@ body,
 /* Liquid-Glass Service Tile (distinct from flat solid squares) */
 .service-item {
   position: relative;
-  width: min(var(--icon-size), calc(var(--sidebar-width) - 14px));
-  height: min(var(--icon-size), calc(var(--sidebar-width) - 14px));
-  border-radius: calc(min(var(--icon-size), calc(var(--sidebar-width) - 14px)) * 0.3);
+  flex-shrink: 0;
+  width: min(var(--icon-size), calc(var(--sidebar-width) - 12px));
+  height: min(var(--icon-size), calc(var(--sidebar-width) - 12px));
+  aspect-ratio: 1 / 1;
+  border-radius: calc(min(var(--icon-size), calc(var(--sidebar-width) - 12px)) * 0.28);
   border: 1px solid var(--border-hairline);
   background:
     radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--svc-color) 28%, transparent), transparent 72%),
@@ -267,8 +269,14 @@ body,
 }
 
 .service-item svg {
-  width: 50%;
-  height: 50%;
+  width: 56%;
+  height: 56%;
+  shape-rendering: geometricPrecision;
+  flex-shrink: 0;
+}
+
+.service-item svg * {
+  vector-effect: non-scaling-stroke;
 }
 
 .emoji-badge {
@@ -1770,19 +1778,23 @@ kbd {
   cursor: row-resize;
 }
 
-/* Mini Mode */
+/* Mini Mode — razor-sharp non-squished proportions */
 :root[data-mini="true"] {
-  --sidebar-width: 42px;
-  --icon-size: 26px;
+  --sidebar-width: 44px;
+  --icon-size: 28px;
 }
 
 :root[data-mini="true"] .service-item {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 8px;
 }
 
 :root[data-mini="true"] .service-item svg {
-  width: 60%;
-  height: 60%;
+  width: 17px;
+  height: 17px;
 }
 
 :root[data-mini="true"] .glass-icon-btn {

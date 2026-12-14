@@ -2,6 +2,11 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.7.0] - 2026-12-15
+### Added
+- **Session-Persistence Upgrade Guarantee:** Locked deterministic `profiles/shared` vs `profiles/<id>` resolution with unit test verification so future Trelli updates never reset logins.
+- **Crisp Mini / Small Icon Scaling:** Added `vector-effect: non-scaling-stroke`, `aspect-ratio: 1/1`, `flex-shrink: 0`, cleaner WhatsApp & Messenger vector silhouettes, and `28px`/`44px` Mini Mode proportions so small icons stay razor-sharp without squishing.
+
 ## [0.6.0] - 2026-12-14
 ### Added
 - **Shared Low-RAM WebView2 Engine + Auto-Isolated Multi-Account Profiles:** Unique services now share a single WebView2 browser/GPU/network process group while 2nd+ accounts of the same service automatically receive isolated profiles — cutting 4-service process count in half (`36 → 18`) and private RAM by **~65%** (`2,855 MiB → 987 MiB`).

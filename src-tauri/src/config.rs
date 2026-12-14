@@ -171,7 +171,7 @@ impl AppConfig {
 
     pub fn effective_sidebar_width(&self) -> f64 {
         if self.settings.mini_mode {
-            42.0
+            44.0
         } else {
             self.settings.sidebar_width.clamp(40.0, 110.0)
         }
@@ -179,11 +179,11 @@ impl AppConfig {
 
     pub fn effective_horizontal_height(&self) -> f64 {
         let icon = if self.settings.mini_mode {
-            26.0
+            28.0
         } else {
             self.settings.icon_size.clamp(24.0, 64.0)
         };
-        (icon + 18.0).max(40.0)
+        (icon + 18.0).max(42.0)
     }
 }
 
@@ -200,12 +200,6 @@ pub fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_root(app)?.join("config.json"))
 }
 
-pub fn shared_profile_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = data_root(app)?.join("profiles").join("shared");
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create shared profile dir: {e}"))?;
-    Ok(dir)
-}
-
 pub fn profile_dir(app: &AppHandle, service_id: &str) -> Result<PathBuf, String> {
     let dir = data_root(app)?.join("profiles").join(service_id);
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create profile dir: {e}"))?;
@@ -213,10 +207,19 @@ pub fn profile_dir(app: &AppHandle, service_id: &str) -> Result<PathBuf, String>
 }
 
 pub fn service_data_dir(app: &AppHandle, service: &ServiceInstance) -> Result<PathBuf, String> {
+    // Stable deterministic profile folder — preserved across all future Trelli updates.
+    let folder = resolved_profile_folder(service);
+    let dir = data_root(app)?.join("profiles").join(folder);
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create profile dir: {e}"))?;
+    Ok(dir)
+}
+
+/// Resolves the deterministic profile folder name for a service so upgrades never break sessions.
+pub fn resolved_profile_folder(service: &ServiceInstance) -> String {
     if service.isolated_profile {
-        profile_dir(app, &service.id)
+        service.id.clone()
     } else {
-        shared_profile_dir(app)
+        "shared".to_string()
     }
 }
 
@@ -310,7 +313,29 @@ mod tests {
         assert_eq!(cfg.titlebar_height(), 0.0);
 
         cfg.settings.mini_mode = true;
-        assert_eq!(cfg.effective_sidebar_width(), 42.0);
-        assert_eq!(cfg.effective_horizontal_height(), 44.0);
+        assert_eq!(cfg.effective_sidebar_width(), 44.0);
+        assert_eq!(cfg.effective_horizontal_height(), 46.0);
+    }
+
+    #[test]
+    fn profile_folder_is_stable_across_upgrades() {
+        let mut svc = ServiceInstance {
+            id: "svc-123".into(),
+            catalog_id: "whatsapp".into(),
+            name: "WhatsApp".into(),
+            url: "https://web.whatsapp.com".into(),
+            icon_color: "#25D366".into(),
+            icon_label: "WA".into(),
+            emoji_tag: None,
+            zoom_factor: 1.0,
+            dark_mode: "native-dark".into(),
+            muted: false,
+            mute_during_quiet_hours: false,
+            auto_sleep_minutes: None,
+            isolated_profile: false,
+        };
+        assert_eq!(resolved_profile_folder(&svc), "shared");
+        svc.isolated_profile = true;
+        assert_eq!(resolved_profile_folder(&svc), "svc-123");
     }
 }

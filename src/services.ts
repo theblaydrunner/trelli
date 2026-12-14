@@ -302,9 +302,9 @@ export function renderServiceGlyph(catalogId: string, fallbackShort: string): st
   switch (catalogId) {
     case "whatsapp":
     case "whatsapp-business":
-      return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><path d="M9.5 9.5c.3 1.8 2.2 3.7 4 4l1.2-1.2 1.8.8v1.4c0 .5-.4.9-.9.9-4.1-.2-7.4-3.5-7.6-7.6 0-.5.4-.9.9-.9h1.4l.8 1.8-1.6.8z"/></svg>`;
+      return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
     case "messenger":
-      return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.9 1.44 5.49 3.7 7.18V22l3.38-1.86c.92.25 1.9.39 2.92.39 5.52 0 10-4.14 10-9.28S17.52 2 12 2z"/><path d="M7.5 13.5l3-3.2 2.2 1.8 3.8-3.2-3 3.2-2.2-1.8-3.8 3.2z" fill="currentColor" stroke="none"/></svg>`;
+      return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5C6.75 2.5 2.5 6.42 2.5 11.25c0 2.75 1.38 5.2 3.55 6.82V21.5l3.25-1.78c.86.24 1.78.36 2.7.36 5.25 0 9.5-3.92 9.5-8.83S17.25 2.5 12 2.5z"/><path d="M8 13l2.6-2.8 2 1.6 3.4-2.8" stroke-width="2"/></svg>`;
     case "google-messages":
     case "google-chat":
       return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/></svg>`;
