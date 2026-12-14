@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Trelli</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar" aria-label="Services">
+        <div class="sidebar-top">
+          <div class="brand" title="Trelli">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="5" fill="url(#trelli-grad)" />
+              <path d="M7.5 8.5h9M12 8.5v7.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
+              <defs>
+                <linearGradient id="trelli-grad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#6366f1" />
+                  <stop offset="1" stop-color="#06b6d4" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+        </div>
+
+        <nav id="service-list" class="service-list" aria-label="Added services"></nav>
+
+        <div class="sidebar-bottom">
+          <button id="btn-add-service" class="icon-btn add-btn" title="Add a service (Ctrl+N)" aria-label="Add a service">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button id="btn-reload" class="icon-btn" title="Reload active service (Ctrl+R)" aria-label="Reload active service">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <main id="stage">
+        <div id="empty-state" class="empty-state">
+          <div class="empty-card">
+            <div class="empty-logo">
+              <svg viewBox="0 0 48 48" width="48" height="48" fill="none">
+                <rect x="4" y="4" width="40" height="40" rx="12" fill="url(#trelli-empty-grad)" />
+                <path d="M14 17h20M24 17v15" stroke="#fff" stroke-width="4.2" stroke-linecap="round" />
+                <defs>
+                  <linearGradient id="trelli-empty-grad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+                    <stop stop-color="#6366f1" />
+                    <stop offset="1" stop-color="#06b6d4" />
+                  </linearGradient>
+                </defs>
+              </svg>
+            </div>
+            <h1>Welcome to Trelli</h1>
+            <p>Ultra-lightweight, 100% local desktop hub. Add your messengers and web apps — each gets its own isolated profile.</p>
+            <div class="quick-picks" id="quick-picks"></div>
+            <button id="btn-empty-add" class="primary-btn">Browse &amp; Add Service</button>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- Add Service Modal -->
+    <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal">
+        <div class="modal-header">
+          <h2 id="modal-title">Add a Service</h2>
+          <button id="btn-close-modal" class="close-btn" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="modal-body">
+          <input id="service-search" class="search-input" type="text" placeholder="Search services (WhatsApp, Messenger, Google Messages...)" autocomplete="off" />
+
+          <div id="catalog-grid" class="catalog-grid"></div>
+
+          <div class="divider"><span>Or add any custom website</span></div>
+
+          <form id="custom-service-form" class="custom-form">
+            <div class="form-row">
+              <input id="custom-name" type="text" placeholder="Name (e.g. Work WhatsApp)" required />
+              <input id="custom-url" type="url" placeholder="https://example.com" required />
+              <button type="submit" class="primary-btn">Add</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Context Menu for Sidebar Items -->
+    <div id="context-menu" class="context-menu hidden" role="menu">
+      <button data-action="reload" role="menuitem">Reload service</button>
+      <button data-action="rename" role="menuitem">Rename</button>
+      <div class="context-sep"></div>
+      <button data-action="remove" class="danger" role="menuitem">Remove service</button>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

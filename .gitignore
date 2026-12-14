@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+dist/
+portable/
+*.exe
+*.zip
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
