@@ -6,7 +6,6 @@ use tauri::{AppHandle, Manager};
 pub const DEFAULT_SIDEBAR_WIDTH: f64 = 64.0;
 pub const DEFAULT_ICON_SIZE: f64 = 42.0;
 pub const CUSTOM_TITLEBAR_HEIGHT: f64 = 36.0;
-pub const HORIZONTAL_BAR_HEIGHT: f64 = 52.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +27,13 @@ pub struct ServiceInstance {
     pub muted: bool,
     #[serde(default)]
     pub mute_during_quiet_hours: bool,
+    /// Optional idle auto-sleep timer in minutes (None or 0 = never sleep).
+    #[serde(default)]
+    pub auto_sleep_minutes: Option<u32>,
+    /// When true, uses a dedicated WebView2 data_directory (for 2nd+ accounts of the same service).
+    /// When false, shares the single low-RAM WebView2 engine (~50% less RAM across unique apps).
+    #[serde(default)]
+    pub isolated_profile: bool,
 }
 
 fn default_zoom() -> f64 {
@@ -47,6 +53,8 @@ pub struct AppSettings {
     pub sidebar_width: f64,
     #[serde(default = "default_icon_size")]
     pub icon_size: f64,
+    #[serde(default)]
+    pub mini_mode: bool,
     #[serde(default = "default_layout_mode")]
     pub layout_mode: String,
     #[serde(default = "default_theme")]
@@ -61,6 +69,10 @@ pub struct AppSettings {
     pub adblock_enabled: bool,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub launch_on_startup: bool,
+    #[serde(default)]
+    pub start_minimized: bool,
     #[serde(default)]
     pub global_mute: bool,
     #[serde(default)]
@@ -117,6 +129,7 @@ impl Default for AppSettings {
             custom_titlebar: true,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             icon_size: DEFAULT_ICON_SIZE,
+            mini_mode: false,
             layout_mode: default_layout_mode(),
             theme: default_theme(),
             custom_accent: None,
@@ -124,6 +137,8 @@ impl Default for AppSettings {
             default_dark_mode: default_dark_mode(),
             adblock_enabled: true,
             minimize_to_tray: true,
+            launch_on_startup: false,
+            start_minimized: false,
             global_mute: false,
             pause_until_epoch: None,
             quiet_hours_enabled: false,
@@ -153,6 +168,23 @@ impl AppConfig {
             0.0
         }
     }
+
+    pub fn effective_sidebar_width(&self) -> f64 {
+        if self.settings.mini_mode {
+            42.0
+        } else {
+            self.settings.sidebar_width.clamp(40.0, 110.0)
+        }
+    }
+
+    pub fn effective_horizontal_height(&self) -> f64 {
+        let icon = if self.settings.mini_mode {
+            26.0
+        } else {
+            self.settings.icon_size.clamp(24.0, 64.0)
+        };
+        (icon + 18.0).max(40.0)
+    }
 }
 
 pub fn data_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -168,10 +200,24 @@ pub fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_root(app)?.join("config.json"))
 }
 
+pub fn shared_profile_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = data_root(app)?.join("profiles").join("shared");
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create shared profile dir: {e}"))?;
+    Ok(dir)
+}
+
 pub fn profile_dir(app: &AppHandle, service_id: &str) -> Result<PathBuf, String> {
     let dir = data_root(app)?.join("profiles").join(service_id);
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create profile dir: {e}"))?;
     Ok(dir)
+}
+
+pub fn service_data_dir(app: &AppHandle, service: &ServiceInstance) -> Result<PathBuf, String> {
+    if service.isolated_profile {
+        profile_dir(app, &service.id)
+    } else {
+        shared_profile_dir(app)
+    }
 }
 
 pub fn load_config(app: &AppHandle) -> AppConfig {
@@ -189,6 +235,39 @@ pub fn save_config(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(config)
         .map_err(|e| format!("Failed to serialize config: {e}"))?;
     fs::write(path, json).map_err(|e| format!("Failed to write config: {e}"))?;
+    Ok(())
+}
+
+/// Configure Windows Startup (HKCU\Software\Microsoft\Windows\CurrentVersion\Run).
+#[cfg(windows)]
+pub fn sync_windows_startup(enabled: bool, start_minimized: bool) -> Result<(), String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let (run_key, _) = hkcu
+        .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+        .map_err(|e| format!("Failed to open Windows Run key: {e}"))?;
+
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Failed to locate Trelli executable: {e}"))?;
+        let cmd = if start_minimized {
+            format!("\"{}\" --minimized", exe.display())
+        } else {
+            format!("\"{}\"", exe.display())
+        };
+        run_key
+            .set_value("Trelli", &cmd)
+            .map_err(|e| format!("Failed to register startup entry: {e}"))?;
+    } else {
+        let _ = run_key.delete_value("Trelli");
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn sync_windows_startup(_enabled: bool, _start_minimized: bool) -> Result<(), String> {
     Ok(())
 }
 
@@ -215,6 +294,7 @@ mod tests {
         assert_eq!(parsed.services[0].emoji_tag, None);
         assert_eq!(parsed.services[0].zoom_factor, 1.0);
         assert_eq!(parsed.services[0].dark_mode, "native-dark");
+        assert!(!parsed.services[0].isolated_profile);
         assert_eq!(parsed.settings.icon_size, DEFAULT_ICON_SIZE);
         assert!(parsed.settings.adblock_enabled);
         assert_eq!(parsed.settings.layout_mode, "vertical-left");
@@ -224,9 +304,13 @@ mod tests {
     }
 
     #[test]
-    fn titlebar_height_zero_when_native() {
+    fn titlebar_and_mini_mode_metrics() {
         let mut cfg = AppConfig::default();
         cfg.settings.custom_titlebar = false;
         assert_eq!(cfg.titlebar_height(), 0.0);
+
+        cfg.settings.mini_mode = true;
+        assert_eq!(cfg.effective_sidebar_width(), 42.0);
+        assert_eq!(cfg.effective_horizontal_height(), 44.0);
     }
 }

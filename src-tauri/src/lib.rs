@@ -5,13 +5,15 @@ mod webviews;
 
 use adblock::AdBlocker;
 use config::{
-    data_root, load_config, profile_dir, save_config, AppConfig, AppSettings, ServiceInstance,
+    data_root, load_config, profile_dir, save_config, sync_windows_startup, AppConfig, AppSettings,
+    ServiceInstance,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -26,6 +28,8 @@ struct AppStateInner {
     overlay_open: bool,
     adblocker: AdBlocker,
     unread_counts: HashMap<String, u32>,
+    sleeping_ids: HashSet<String>,
+    last_active: HashMap<String, Instant>,
 }
 
 struct AppState {
@@ -43,13 +47,15 @@ struct AppStateSnapshot {
     version: String,
     blocked_requests: u64,
     unread_counts: HashMap<String, u32>,
+    sleeping_ids: Vec<String>,
     in_quiet_hours: bool,
 }
 
 impl AppStateInner {
     fn layout(&self) -> LayoutMetrics {
         LayoutMetrics {
-            sidebar_width: self.config.settings.sidebar_width,
+            sidebar_width: self.config.effective_sidebar_width(),
+            horizontal_height: self.config.effective_horizontal_height(),
             titlebar_height: self.config.titlebar_height(),
             layout_mode: self.config.settings.layout_mode.clone(),
         }
@@ -105,6 +111,7 @@ impl AppStateInner {
             version: env!("CARGO_PKG_VERSION").to_string(),
             blocked_requests: self.adblocker.blocked_count(),
             unread_counts: self.unread_counts.clone(),
+            sleeping_ids: self.sleeping_ids.iter().cloned().collect(),
             in_quiet_hours: self.is_in_quiet_hours(),
         }
     }
@@ -199,6 +206,7 @@ struct UpdateServicePayload {
     dark_mode: Option<String>,
     muted: Option<bool>,
     mute_during_quiet_hours: Option<bool>,
+    auto_sleep_minutes: Option<u32>,
 }
 
 #[tauri::command]
@@ -223,8 +231,14 @@ async fn add_service(
 
     Url::parse(&normalized_url).map_err(|e| format!("Please enter a valid URL: {e}"))?;
 
-    let (service, services, active_id, layout, adblocker, open_ext, snapshot) = {
+    let (service, services, active_id, sleeping, layout, adblocker, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
+        // Share the low-RAM WebView2 engine for unique services; automatically isolate 2nd+ accounts!
+        let has_duplicate = inner
+            .config
+            .services
+            .iter()
+            .any(|s| s.catalog_id == payload.catalog_id && payload.catalog_id != "custom");
         let service = ServiceInstance {
             id: Uuid::new_v4().to_string(),
             catalog_id: payload.catalog_id,
@@ -237,7 +251,10 @@ async fn add_service(
             dark_mode: inner.config.settings.default_dark_mode.clone(),
             muted: false,
             mute_during_quiet_hours: false,
+            auto_sleep_minutes: None,
+            isolated_profile: has_duplicate,
         };
+        inner.last_active.insert(service.id.clone(), Instant::now());
         inner.config.services.push(service.clone());
         inner.config.active_service_id = Some(service.id.clone());
         inner.overlay_open = false;
@@ -246,6 +263,7 @@ async fn add_service(
             service,
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
+            inner.sleeping_ids.clone(),
             inner.layout(),
             inner.adblocker.clone(),
             inner.config.settings.open_external_in_browser,
@@ -258,6 +276,7 @@ async fn add_service(
         &app,
         &services,
         active_id.as_deref(),
+        &sleeping,
         false,
         &layout,
         &adblocker,
@@ -273,17 +292,21 @@ async fn switch_service(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppStateSnapshot, String> {
-    let (services, active_id, overlay_open, layout, adblocker, open_ext, snapshot) = {
+    let (services, active_id, sleeping, overlay_open, layout, adblocker, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         if !inner.config.services.iter().any(|s| s.id == id) {
             return Err("Service not found".into());
         }
+        // Waking a sleeping service cleanly on click
+        inner.sleeping_ids.remove(&id);
+        inner.last_active.insert(id.clone(), Instant::now());
         inner.config.active_service_id = Some(id);
         inner.overlay_open = false;
         save_config(&app, &inner.config)?;
         (
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
+            inner.sleeping_ids.clone(),
             inner.overlay_open,
             inner.layout(),
             inner.adblocker.clone(),
@@ -296,12 +319,58 @@ async fn switch_service(
         &app,
         &services,
         active_id.as_deref(),
+        &sleeping,
         overlay_open,
         &layout,
         &adblocker,
         open_ext,
     );
 
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn sleep_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppStateSnapshot, String> {
+    webviews::close_service_webview(&app, &id);
+
+    let (services, active_id, sleeping, overlay_open, layout, adblocker, open_ext, snapshot) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.sleeping_ids.insert(id.clone());
+        if inner.config.active_service_id.as_deref() == Some(id.as_str()) {
+            // Switch active focus to another awake service if available
+            inner.config.active_service_id = inner
+                .config
+                .services
+                .iter()
+                .find(|s| !inner.sleeping_ids.contains(&s.id))
+                .map(|s| s.id.clone());
+        }
+        (
+            inner.config.services.clone(),
+            inner.config.active_service_id.clone(),
+            inner.sleeping_ids.clone(),
+            inner.overlay_open,
+            inner.layout(),
+            inner.adblocker.clone(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(&app),
+        )
+    };
+
+    webviews::sync_visibility(
+        &app,
+        &services,
+        active_id.as_deref(),
+        &sleeping,
+        overlay_open,
+        &layout,
+        &adblocker,
+        open_ext,
+    );
     Ok(snapshot)
 }
 
@@ -339,6 +408,7 @@ async fn update_service(
         if let Some(mq) = payload.mute_during_quiet_hours {
             svc.mute_during_quiet_hours = mq;
         }
+        svc.auto_sleep_minutes = payload.auto_sleep_minutes.filter(|&m| m > 0);
         let z = svc.zoom_factor;
         let dm = svc.dark_mode.clone();
         save_config(&app, &inner.config)?;
@@ -412,17 +482,28 @@ async fn remove_service(
 ) -> Result<AppStateSnapshot, String> {
     webviews::close_service_webview(&app, &id);
 
-    let (services, active_id, overlay_open, layout, adblocker, open_ext, snapshot) = {
+    let (was_isolated, services, active_id, sleeping, overlay_open, layout, adblocker, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
+        let was_isolated = inner
+            .config
+            .services
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.isolated_profile)
+            .unwrap_or(false);
         inner.config.services.retain(|s| s.id != id);
         inner.unread_counts.remove(&id);
+        inner.sleeping_ids.remove(&id);
+        inner.last_active.remove(&id);
         if inner.config.active_service_id.as_deref() == Some(id.as_str()) {
             inner.config.active_service_id = inner.config.services.first().map(|s| s.id.clone());
         }
         save_config(&app, &inner.config)?;
         (
+            was_isolated,
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
+            inner.sleeping_ids.clone(),
             inner.overlay_open,
             inner.layout(),
             inner.adblocker.clone(),
@@ -431,14 +512,17 @@ async fn remove_service(
         )
     };
 
-    if let Ok(dir) = profile_dir(&app, &id) {
-        let _ = fs::remove_dir_all(dir);
+    if was_isolated {
+        if let Ok(dir) = profile_dir(&app, &id) {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 
     webviews::sync_visibility(
         &app,
         &services,
         active_id.as_deref(),
+        &sleeping,
         overlay_open,
         &layout,
         &adblocker,
@@ -472,21 +556,27 @@ async fn update_settings(
     state: State<'_, AppState>,
     mut settings: AppSettings,
 ) -> Result<AppStateSnapshot, String> {
-    settings.sidebar_width = settings.sidebar_width.clamp(48.0, 96.0);
-    settings.icon_size = settings.icon_size.clamp(32.0, 64.0);
+    settings.sidebar_width = settings.sidebar_width.clamp(40.0, 110.0);
+    settings.icon_size = settings.icon_size.clamp(24.0, 64.0);
 
-    let (services, layout, custom_titlebar, snapshot) = {
+    let (services, layout, custom_titlebar, launch_on_startup, start_minimized, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.adblocker.set_enabled(settings.adblock_enabled);
+        let launch = settings.launch_on_startup;
+        let minimized = settings.start_minimized;
         inner.config.settings = settings;
         save_config(&app, &inner.config)?;
         (
             inner.config.services.clone(),
             inner.layout(),
             inner.config.settings.custom_titlebar,
+            launch,
+            minimized,
             inner.snapshot(&app),
         )
     };
+
+    let _ = sync_windows_startup(launch_on_startup, start_minimized);
 
     if let Some(win) = app.get_window("main") {
         let _ = win.set_decorations(!custom_titlebar);
@@ -523,18 +613,50 @@ async fn pause_notifications_1h(
     Ok(snapshot)
 }
 
+/// Simulates 3 unread messages on the first service for 6 seconds so users can test
+/// sidebar badges, tray red dot, taskbar overlay, Per-Service Mute, and Quiet Hours in 1 click.
+#[tauri::command]
+async fn test_unread_badge(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let target_id = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        inner
+            .config
+            .services
+            .first()
+            .map(|s| s.id.clone())
+            .ok_or_else(|| "Add at least one service first to test badges".to_string())?
+    };
+
+    let prev = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        let p = inner.unread_counts.get(&target_id).copied().unwrap_or(0);
+        inner.unread_counts.insert(target_id.clone(), 3);
+        p
+    };
+    refresh_tray_and_badges(&app);
+
+    let clear_app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(6));
+        on_service_unread(&clear_app, &target_id, prev);
+    });
+
+    Ok(())
+}
+
 #[tauri::command]
 async fn set_overlay_open(
     app: AppHandle,
     state: State<'_, AppState>,
     open: bool,
 ) -> Result<(), String> {
-    let (services, active_id, layout, adblocker, open_ext) = {
+    let (services, active_id, sleeping, layout, adblocker, open_ext) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.overlay_open = open;
         (
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
+            inner.sleeping_ids.clone(),
             inner.layout(),
             inner.adblocker.clone(),
             inner.config.settings.open_external_in_browser,
@@ -545,6 +667,7 @@ async fn set_overlay_open(
         &app,
         &services,
         active_id.as_deref(),
+        &sleeping,
         open,
         &layout,
         &adblocker,
@@ -591,12 +714,21 @@ pub fn run() {
             let active_id = config.active_service_id.clone();
             let open_ext = config.settings.open_external_in_browser;
             let custom_titlebar = config.settings.custom_titlebar;
+            let start_minimized = config.settings.start_minimized
+                || std::env::args().any(|a| a == "--minimized");
             let adblocker = AdBlocker::new(config.settings.adblock_enabled);
             let layout = LayoutMetrics {
-                sidebar_width: config.settings.sidebar_width,
+                sidebar_width: config.effective_sidebar_width(),
+                horizontal_height: config.effective_horizontal_height(),
                 titlebar_height: config.titlebar_height(),
                 layout_mode: config.settings.layout_mode.clone(),
             };
+
+            let mut last_active = HashMap::new();
+            let now = Instant::now();
+            for s in &services {
+                last_active.insert(s.id.clone(), now);
+            }
 
             app.manage(AppState {
                 inner: Mutex::new(AppStateInner {
@@ -604,11 +736,13 @@ pub fn run() {
                     overlay_open: false,
                     adblocker: adblocker.clone(),
                     unread_counts: HashMap::new(),
+                    sleeping_ids: HashSet::new(),
+                    last_active,
                 }),
                 quitting: AtomicBool::new(false),
             });
 
-            // Build native Windows System Tray with menu & unread red dot support
+            // System Tray
             let show_item = MenuItem::with_id(app, "tray-show", "Show / Hide Trelli", true, None::<&str>)?;
             let pause_item = MenuItem::with_id(app, "tray-pause", "Pause Notifications (1h)", true, None::<&str>)?;
             let mute_item = MenuItem::with_id(app, "tray-mute", "Toggle Mute All (DND)", true, None::<&str>)?;
@@ -673,6 +807,9 @@ pub fn run() {
 
             if let Some(main_win) = app.get_window("main") {
                 let _ = main_win.set_decorations(!custom_titlebar);
+                if start_minimized {
+                    let _ = main_win.hide();
+                }
 
                 let evt_handle = handle.clone();
                 main_win.on_window_event(move |event| match event {
@@ -701,6 +838,57 @@ pub fn run() {
                 });
             }
 
+            // Single lightweight idle auto-sleep reaper (checks every 60s, zero per-service timers)
+            let reaper_handle = handle.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(60));
+                let to_sleep: Vec<String> = {
+                    let state = reaper_handle.state::<AppState>();
+                    let inner = state.inner.lock().expect("state lock poisoned");
+                    let now = Instant::now();
+                    inner
+                        .config
+                        .services
+                        .iter()
+                        .filter(|s| {
+                            let Some(mins) = s.auto_sleep_minutes else {
+                                return false;
+                            };
+                            if mins == 0
+                                || inner.sleeping_ids.contains(&s.id)
+                                || inner.config.active_service_id.as_deref()
+                                    == Some(s.id.as_str())
+                            {
+                                return false;
+                            }
+                            inner
+                                .last_active
+                                .get(&s.id)
+                                .map(|t| {
+                                    now.duration_since(*t)
+                                        >= Duration::from_secs(u64::from(mins) * 60)
+                                })
+                                .unwrap_or(false)
+                        })
+                        .map(|s| s.id.clone())
+                        .collect()
+                };
+
+                if !to_sleep.is_empty() {
+                    for id in &to_sleep {
+                        webviews::close_service_webview(&reaper_handle, id);
+                    }
+                    {
+                        let state = reaper_handle.state::<AppState>();
+                        let mut inner = state.inner.lock().expect("state lock poisoned");
+                        for id in to_sleep {
+                            inner.sleeping_ids.insert(id);
+                        }
+                    }
+                    refresh_tray_and_badges(&reaper_handle);
+                }
+            });
+
             for svc in &services {
                 let is_active = active_id.as_deref() == Some(svc.id.as_str());
                 let _ = webviews::ensure_service_webview(
@@ -714,6 +902,7 @@ pub fn run() {
             get_state,
             add_service,
             switch_service,
+            sleep_service,
             update_service,
             set_service_zoom,
             reorder_services,
@@ -721,6 +910,7 @@ pub fn run() {
             reload_service,
             update_settings,
             pause_notifications_1h,
+            test_unread_badge,
             set_overlay_open,
             open_data_folder,
             open_external_url,

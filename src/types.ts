@@ -12,6 +12,8 @@ export interface ServiceInstance {
   darkMode: DarkModePolicy;
   muted: boolean;
   muteDuringQuietHours: boolean;
+  autoSleepMinutes?: number | null;
+  isolatedProfile: boolean;
 }
 
 export type IconPack = "glass" | "oled-neon" | "vivid" | "mono";
@@ -34,6 +36,7 @@ export interface AppSettings {
   customTitlebar: boolean;
   sidebarWidth: number;
   iconSize: number;
+  miniMode: boolean;
   layoutMode: LayoutMode;
   theme: ThemeId;
   customAccent?: string | null;
@@ -41,6 +44,8 @@ export interface AppSettings {
   defaultDarkMode: DarkModePolicy;
   adblockEnabled: boolean;
   minimizeToTray: boolean;
+  launchOnStartup: boolean;
+  startMinimized: boolean;
   globalMute: boolean;
   pauseUntilEpoch?: number | null;
   quietHoursEnabled: boolean;
@@ -59,6 +64,7 @@ export interface AppStateSnapshot {
   version: string;
   blockedRequests: number;
   unreadCounts: Record<string, number>;
+  sleepingIds: string[];
   inQuietHours: boolean;
 }
 

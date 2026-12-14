@@ -3621,7 +3621,7 @@ dependencies = [
 
 [[package]]
 name = "trelli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3633,6 +3633,7 @@ dependencies = [
  "uuid",
  "webview2-com",
  "windows",
+ "winreg",
 ]
 
 [[package]]

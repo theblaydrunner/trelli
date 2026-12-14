@@ -18,33 +18,41 @@
 
 ---
 
-## Highlights (`v0.5.0`)
-- **System Tray, Red Dot & Live Unread Badges:** Minimize-to-tray on close, left-click tray to toggle window, event-driven live unread counts on every service icon (0% polling), dynamic red unread dot on the tray icon & Windows taskbar, per-service mute, global DND, 1-hour Pause, and Quiet Hours scheduling.
-- **Built-In Native Rust Ad & Tracker Blocker:** Blocks ads & trackers at the WebView2 network layer (`AddWebResourceRequested`) using curated uBlock / EasyList rules with zero JS extension RAM overhead.
-- **Per-Site Dark Mode:** Choose *System*, *Native Dark* (`prefers-color-scheme: dark`), or *Force Dark CSS* (with image/video protection) globally or per service.
-- **Moddable Layout Engine & 8 Themes:** Switch live between **Left Rail**, **Right Rail**, **Top Bar**, and **Bottom Dock**; 8 themes (*Liquid Glass, Apple Light, OLED Black, Ocean, Forest, Lavender, Sakura, Paper*) + custom accent colors + smooth **Sidebar Width** & **Icon Size** sliders + optional **Glass vs. Native Titlebar**.
-- **4 Live Icon Packs:** *Glass Prism*, *Neon Glow* (transparent adaptive), *Solid Vivid*, and *Minimal Mono* across all 31 built-in services.
-- **100% Local Multi-Account Profiles:** Isolated `%LOCALAPPDATA%` profile per service, custom display names, 24 emoji account tags, drag-and-drop reordering, per-service zoom (`Ctrl + +`/`-`/`0`), and native Win32 shortcuts (`Ctrl+1..9`, `Ctrl+R`, `Ctrl+N`, `Ctrl+,`).
+## Live Benchmarks (`v0.6.0` — 4 Active Services: WhatsApp, Messenger, Google Messages, Gmail)
+
+| Metric | `v0.5.0` (Isolated Env/App) | `v0.6.0` (Shared WebView2 Engine) |
+| :--- | :--- | :--- |
+| **Windows Installer (NSIS `.exe`)** | `1.35 MiB` | **`1.36 MiB`** |
+| **Standalone Portable (`trelli.exe`)** | `3.59 MiB` | **`3.62 MiB`** |
+| **Rust Shell Process (`trelli.exe`)** | `5.86 MiB` private | **`6.29 MiB` private** *(flat over 30s — zero leak)* |
+| **Total Process Count (4 Active Apps)** | `36 processes` | **`18 processes` (-50%)** |
+| **Full Tree Private RAM (4 Active Apps)** | `2,855 MiB` | **`987 MiB` (-65%)** *(even lower with Sleep Mode!)* |
+
+---
+
+## Highlights (`v0.6.0`)
+- **Shared Low-RAM WebView2 Engine + Auto-Isolated Multi-Account:** Unique apps share one browser/GPU/network process group (~65% less RAM), while adding a 2nd account of any service automatically isolates its profile.
+- **RAM-Saving Sleep Mode & Auto-Sleep Timers:** Middle-click any icon (or right-click → *Put to sleep*) to reclaim RAM immediately, or set per-service idle auto-sleep (*15m / 30m / 1h / 2h*).
+- **Moddable Layouts, Draggable Sidebar & Mini Mode:** Switch live between **Left Rail**, **Right Rail**, **Top Bar**, and **Bottom Dock**, drag the sidebar edge to resize live, or toggle **Mini Mode** (`42px` rail / `26px` icons).
+- **8 Crafted Themes + 4 Icon Packs:** *Liquid Glass, Apple Light, OLED Black, Ocean, Forest, Lavender, Sakura, Paper* + custom accents + *Glass Prism, Neon Glow, Solid Vivid, Minimal Mono* + optional **Glass vs. Native Titlebar**.
+- **System Tray, Live Unread Badges, Red Dot & Quiet Hours:** Minimize-to-tray, event-driven unread counts (0% CPU polling), red dot on tray & Windows taskbar, per-service mute, DND, 1-hour Pause, Quiet Hours, and 1-click *Test Badge*.
+- **Built-In Native Ad & Tracker Blocker + Per-Site Dark Mode:** Network-layer WebView2 uBlock/EasyList blocking (zero JS extension RAM) + *System / Native Dark / Force Dark CSS* per site.
+- **Power Shortcuts & Startup:** `Ctrl+K` Quick Switcher, `Ctrl+1..9`, `Ctrl + +`/`-`/`0` per-service zoom, *Launch with Windows*, and *Start minimized to tray*.
 
 ---
 
 ## Install
 
 Download from [**GitHub Releases**](https://github.com/theblaydrunner/trelli/releases):
-- **Windows Installer (Recommended):** `Trelli_0.5.0_x64-setup.exe` (~1.35 MiB) — installs cleanly to `%LOCALAPPDATA%\Trelli\` with Start Menu & Desktop shortcuts.
-- **Portable `.zip`:** `Trelli_0.5.0_x64-portable.zip` — contains only `trelli.exe` and `README.md`. Extract and run anywhere.
+- **Windows Installer (Recommended):** `Trelli_0.6.0_x64-setup.exe` (**1.36 MiB**) — installs cleanly to `%LOCALAPPDATA%\Trelli\` with Start Menu & Desktop shortcuts.
+- **Portable `.zip`:** `Trelli_0.6.0_x64-portable.zip` — contains only `trelli.exe` and `README.md`.
 
 ---
 
 ## Roadmap
 
-- **`v0.1.0`** — Core Rust/Tauri v2 multi-webview MVP, isolated profiles, single-instance lock, NSIS installer.
-- **`v0.2.0`** — Liquid Glass UI, custom glass logo, 4 Icon Packs, 31-service catalog, emoji tags, Settings menu, context menus, native Win32 shortcuts.
-- **`v0.3.0`** — Moddable Layout Engine (Left/Right/Top/Bottom), 8 Themes + custom accents, transparent Neon Glow icons, per-service zoom.
-- **`v0.4.0`** — General-first Settings, live Icon Size & Sidebar Width sliders, Per-Site Dark Mode, Built-In Native Ad & Tracker Blocker.
-- **`v0.5.0`** *(Current)* — System tray, minimize-to-tray, live unread badges, tray & taskbar red dot, per-service mute, DND / 1h Pause & Quiet Hours.
-- **`v0.6.0`** — RAM-saving manual & idle auto-sleep timers, WebView2 shared-environment memory optimization, `Ctrl+K` Quick Switcher, Launch with Windows, Start minimized to tray, Global Summon Hotkey.
-- **`v1.0.0`** — Public release, automated GitHub Actions release pipeline, full screenshots & showcase.
+- **`v0.1.0` – `v0.6.0`** *(Shipped)* — Core multi-webview engine, Liquid Glass UI, 4 Icon Packs, 8 Themes, 4 Moddable Layouts, Draggable Sidebar & Mini Mode, Native Ad Blocker, Per-Site Dark Mode, System Tray + Unread Badges + Quiet Hours, Shared WebView2 RAM Optimization (-65% RAM), Sleep Mode, `Ctrl+K` Quick Switcher, Startup & Passkey fix.
+- **`v1.0.0`** *(Next)* — Public release polish, GitHub Actions automated release pipeline, full screenshots & showcase video.
 
 ---
 

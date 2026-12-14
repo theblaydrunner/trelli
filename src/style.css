@@ -170,6 +170,7 @@ body,
 
 /* Frosted Glass Rail Sidebar */
 #sidebar {
+  position: relative;
   width: var(--sidebar-width);
   min-width: var(--sidebar-width);
   height: 100%;
@@ -1312,9 +1313,10 @@ kbd {
 :root[data-layout="horizontal-bottom"] #sidebar {
   width: 100%;
   min-width: 100%;
-  height: 52px;
-  min-height: 52px;
+  height: calc(var(--icon-size) + 18px);
+  min-height: calc(var(--icon-size) + 18px);
   flex-direction: row;
+  align-items: center;
   padding: 0 14px;
   gap: 10px;
   border-right: none;
@@ -1331,10 +1333,11 @@ kbd {
 :root[data-layout="horizontal-top"] .service-list,
 :root[data-layout="horizontal-bottom"] .service-list {
   flex-direction: row;
+  align-items: center;
   justify-content: flex-start;
   overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0 4px;
+  overflow-y: visible;
+  padding: 6px 4px;
   gap: 8px;
 }
 
@@ -1344,10 +1347,10 @@ kbd {
 
 :root[data-layout="horizontal-top"] .service-item,
 :root[data-layout="horizontal-bottom"] .service-item {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  border-radius: 11px;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  min-width: var(--icon-size);
+  border-radius: calc(var(--icon-size) * 0.28);
 }
 
 :root[data-layout="horizontal-top"] .service-item::before,
@@ -1725,4 +1728,166 @@ kbd {
 :root[data-theme="sakura"] .time-input,
 :root[data-theme="paper"] .time-input {
   background: rgba(255, 255, 255, 0.85);
+}
+
+/* ===== v0.6.0 Draggable Sidebar Resizer, Mini Mode, Sleep State & Ctrl+K ===== */
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 30;
+}
+
+.sidebar-resizer:hover,
+.sidebar-resizer.resizing {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+:root[data-layout="vertical-right"] .sidebar-resizer {
+  right: auto;
+  left: -3px;
+}
+
+:root[data-layout="horizontal-top"] .sidebar-resizer {
+  top: auto;
+  bottom: -3px;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 6px;
+  cursor: row-resize;
+}
+
+:root[data-layout="horizontal-bottom"] .sidebar-resizer {
+  top: -3px;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 6px;
+  cursor: row-resize;
+}
+
+/* Mini Mode */
+:root[data-mini="true"] {
+  --sidebar-width: 42px;
+  --icon-size: 26px;
+}
+
+:root[data-mini="true"] .service-item {
+  border-radius: 8px;
+}
+
+:root[data-mini="true"] .service-item svg {
+  width: 60%;
+  height: 60%;
+}
+
+:root[data-mini="true"] .glass-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+:root[data-mini="true"] .glass-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Sleeping Service Indicator */
+.service-item.sleeping {
+  opacity: 0.48;
+  filter: saturate(0.45);
+}
+
+.service-item.sleeping:hover {
+  opacity: 0.85;
+  filter: none;
+}
+
+.sleep-pill {
+  position: absolute;
+  left: -4px;
+  bottom: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-specular);
+  font-size: 9px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.select-input {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: rgba(6, 8, 13, 0.65);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+:root[data-theme="apple-light"] .select-input,
+:root[data-theme="sakura"] .select-input,
+:root[data-theme="paper"] .select-input {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+/* Ctrl+K Quick Switcher */
+.modal-quick {
+  width: min(520px, 90vw);
+  max-height: 420px;
+}
+
+.quick-search-wrap {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.quick-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  outline: none;
+}
+
+.quick-results {
+  padding: 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quick-row:hover,
+.quick-row.selected {
+  background: var(--glass-surface-hover);
+}
+
+.quick-row-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
 }

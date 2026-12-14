@@ -26,6 +26,7 @@ let state: AppStateSnapshot = {
     customTitlebar: true,
     sidebarWidth: 64,
     iconSize: 42,
+    miniMode: false,
     layoutMode: "vertical-left",
     theme: "liquid-glass",
     customAccent: null,
@@ -33,6 +34,8 @@ let state: AppStateSnapshot = {
     defaultDarkMode: "native-dark",
     adblockEnabled: true,
     minimizeToTray: true,
+    launchOnStartup: false,
+    startMinimized: false,
     globalMute: false,
     pauseUntilEpoch: null,
     quietHoursEnabled: false,
@@ -43,9 +46,10 @@ let state: AppStateSnapshot = {
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.5.0",
+  version: "0.6.0",
   blockedRequests: 0,
   unreadCounts: {},
+  sleepingIds: [],
   inQuietHours: false,
 };
 
@@ -85,11 +89,19 @@ const svcZoomLabelEl = document.getElementById("svc-zoom-label")!;
 const svcDarkModeEl = document.getElementById("svc-dark-mode")!;
 const svcEditMutedEl = document.getElementById("svc-edit-muted") as HTMLInputElement;
 const svcEditQuietEl = document.getElementById("svc-edit-quiet") as HTMLInputElement;
+const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectElement;
 const btnDndEl = document.getElementById("btn-dnd")!;
+const sidebarResizerEl = document.getElementById("sidebar-resizer")!;
+const modalQuickEl = document.getElementById("modal-quick")!;
+const quickInputEl = document.getElementById("quick-input") as HTMLInputElement;
+const quickResultsEl = document.getElementById("quick-results")!;
 
 const modalSettingsEl = document.getElementById("modal-settings")!;
+const setLaunchStartupEl = document.getElementById("set-launch-startup") as HTMLInputElement;
+const setStartMinimizedEl = document.getElementById("set-start-minimized") as HTMLInputElement;
 const setMinimizeTrayEl = document.getElementById("set-minimize-tray") as HTMLInputElement;
 const setGlobalMuteEl = document.getElementById("set-global-mute") as HTMLInputElement;
+const btnTestBadgeEl = document.getElementById("btn-test-badge")!;
 const btnPause1hEl = document.getElementById("btn-pause-1h")!;
 const pauseStatusPillEl = document.getElementById("pause-status-pill")!;
 const setQuietEnabledEl = document.getElementById("set-quiet-enabled") as HTMLInputElement;
@@ -98,6 +110,7 @@ const setQuietEndEl = document.getElementById("set-quiet-end") as HTMLInputEleme
 const setAdblockEl = document.getElementById("set-adblock") as HTMLInputElement;
 const adblockCounterEl = document.getElementById("adblock-counter")!;
 const setCustomTitlebarEl = document.getElementById("set-custom-titlebar") as HTMLInputElement;
+const setMiniModeEl = document.getElementById("set-mini-mode") as HTMLInputElement;
 const setOpenExternalEl = document.getElementById("set-open-external") as HTMLInputElement;
 const setShortcutHintsEl = document.getElementById("set-shortcut-hints") as HTMLInputElement;
 const setConfirmRemoveEl = document.getElementById("set-confirm-remove") as HTMLInputElement;
@@ -125,6 +138,7 @@ function anyOverlayOpen(): boolean {
     !modalAddEl.classList.contains("hidden") ||
     !modalServiceEl.classList.contains("hidden") ||
     !modalSettingsEl.classList.contains("hidden") ||
+    !modalQuickEl.classList.contains("hidden") ||
     !contextMenuEl.classList.contains("hidden")
   );
 }
@@ -133,6 +147,7 @@ async function closeAllOverlays() {
   modalAddEl.classList.add("hidden");
   modalServiceEl.classList.add("hidden");
   modalSettingsEl.classList.add("hidden");
+  modalQuickEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   editingServiceId = null;
   await setOverlayOpen(false);
@@ -143,8 +158,14 @@ function applyChromeSettings() {
   document.documentElement.dataset.iconPack = state.settings.iconPack || "glass";
   document.documentElement.dataset.layout = state.settings.layoutMode || "vertical-left";
   document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
-  document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
-  document.documentElement.style.setProperty("--icon-size", `${state.settings.iconSize || 42}px`);
+  document.documentElement.dataset.mini = state.settings.miniMode ? "true" : "false";
+  if (!state.settings.miniMode) {
+    document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
+    document.documentElement.style.setProperty("--icon-size", `${state.settings.iconSize || 42}px`);
+  } else {
+    document.documentElement.style.removeProperty("--sidebar-width");
+    document.documentElement.style.removeProperty("--icon-size");
+  }
 
   if (state.settings.customAccent) {
     document.documentElement.style.setProperty("--accent", state.settings.customAccent);
@@ -184,14 +205,19 @@ function renderSidebar() {
       : "Notifications active (click to toggle DND)";
 
   state.services.forEach((svc, idx) => {
+    const isSleeping = state.sleepingIds.includes(svc.id);
     const btn = document.createElement("button");
-    btn.className = "service-item" + (svc.id === state.activeServiceId ? " active" : "");
+    btn.className =
+      "service-item" +
+      (svc.id === state.activeServiceId ? " active" : "") +
+      (isSleeping ? " sleeping" : "");
     btn.style.setProperty("--svc-color", svc.iconColor);
     btn.draggable = true;
     btn.dataset.id = svc.id;
 
     const hint = state.settings.showShortcutHints && idx < 9 ? ` (Ctrl+${idx + 1})` : "";
-    btn.title = `${svc.name}${svc.muted ? " [Muted]" : ""}${hint}`;
+    const statusTag = isSleeping ? " [Sleeping — click to wake]" : svc.muted ? " [Muted]" : "";
+    btn.title = `${svc.name}${statusTag}${hint}`;
 
     const unread = state.unreadCounts[svc.id] || 0;
     const isMutedEffective =
@@ -200,11 +226,24 @@ function renderSidebar() {
       unread > 0
         ? `<span class="unread-badge${isMutedEffective ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
         : "";
+    const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
     const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
-    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${unreadHtml}${badgeHtml}`;
+    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${unreadHtml}${sleepHtml}${badgeHtml}`;
 
     btn.addEventListener("click", () => {
       void switchService(svc.id);
+    });
+
+    // Middle-click puts an active service to sleep to reclaim RAM immediately
+    btn.addEventListener("auxclick", (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        if (isSleeping) {
+          void switchService(svc.id);
+        } else {
+          void sleepService(svc.id);
+        }
+      }
     });
 
     btn.addEventListener("contextmenu", (e) => {
@@ -352,6 +391,7 @@ async function openServiceSettingsModal(serviceId: string) {
   svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
   svcEditMutedEl.checked = Boolean(svc.muted);
   svcEditQuietEl.checked = Boolean(svc.muteDuringQuietHours);
+  svcEditSleepEl.value = String(svc.autoSleepMinutes || 0);
   svcDarkModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.dm === editingDarkMode);
   });
@@ -434,6 +474,8 @@ function rgbMatchesHex(rgb: string, hex: string): boolean {
 }
 
 function renderSettingsModal() {
+  setLaunchStartupEl.checked = state.settings.launchOnStartup;
+  setStartMinimizedEl.checked = state.settings.startMinimized;
   setMinimizeTrayEl.checked = state.settings.minimizeToTray;
   setGlobalMuteEl.checked = state.settings.globalMute;
   const paused = isPausedNow();
@@ -445,6 +487,7 @@ function renderSettingsModal() {
   setAdblockEl.checked = state.settings.adblockEnabled;
   adblockCounterEl.textContent = `${state.blockedRequests.toLocaleString()} blocked`;
   setCustomTitlebarEl.checked = state.settings.customTitlebar;
+  setMiniModeEl.checked = state.settings.miniMode;
   setOpenExternalEl.checked = state.settings.openExternalInBrowser;
   setShortcutHintsEl.checked = state.settings.showShortcutHints;
   setConfirmRemoveEl.checked = state.settings.confirmBeforeRemove;
@@ -566,7 +609,19 @@ async function showContextMenu(items: MenuEntry[], x: number, y: number) {
 }
 
 async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number) {
+  const isSleeping = state.sleepingIds.includes(svc.id);
   const entries: MenuEntry[] = [
+    {
+      label: isSleeping ? "Wake service" : "Put to sleep (free RAM)",
+      onClick: async () => {
+        await closeAllOverlays();
+        if (isSleeping) {
+          await switchService(svc.id);
+        } else {
+          await sleepService(svc.id);
+        }
+      },
+    },
     {
       label: "Customize name, tag & color…",
       onClick: () => openServiceSettingsModal(svc.id),
@@ -691,8 +746,14 @@ async function switchService(id: string) {
   modalAddEl.classList.add("hidden");
   modalServiceEl.classList.add("hidden");
   modalSettingsEl.classList.add("hidden");
+  modalQuickEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   state = await invoke<AppStateSnapshot>("switch_service", { id });
+  renderSidebar();
+}
+
+async function sleepService(id: string) {
+  state = await invoke<AppStateSnapshot>("sleep_service", { id });
   renderSidebar();
 }
 
@@ -732,7 +793,7 @@ document.querySelectorAll("[data-close]").forEach((btn) => {
   btn.addEventListener("click", () => void closeAllOverlays());
 });
 
-[modalAddEl, modalServiceEl, modalSettingsEl].forEach((backdrop) => {
+[modalAddEl, modalServiceEl, modalSettingsEl, modalQuickEl].forEach((backdrop) => {
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) void closeAllOverlays();
   });
@@ -791,6 +852,7 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       darkMode: editingDarkMode,
       muted: svcEditMutedEl.checked,
       muteDuringQuietHours: svcEditQuietEl.checked,
+      autoSleepMinutes: Number(svcEditSleepEl.value) || 0,
     },
   });
   await closeAllOverlays();
@@ -842,11 +904,24 @@ document.querySelectorAll(".settings-tab").forEach((tab) => {
   });
 });
 
+setLaunchStartupEl.addEventListener("change", () => {
+  void saveSettingsPatch({ launchOnStartup: setLaunchStartupEl.checked });
+});
+setStartMinimizedEl.addEventListener("change", () => {
+  void saveSettingsPatch({ startMinimized: setStartMinimizedEl.checked });
+});
 setMinimizeTrayEl.addEventListener("change", () => {
   void saveSettingsPatch({ minimizeToTray: setMinimizeTrayEl.checked });
 });
 setGlobalMuteEl.addEventListener("change", () => {
   void saveSettingsPatch({ globalMute: setGlobalMuteEl.checked });
+});
+btnTestBadgeEl.addEventListener("click", async () => {
+  try {
+    await invoke("test_unread_badge");
+  } catch (err) {
+    alert(String(err));
+  }
 });
 btnPause1hEl.addEventListener("click", async () => {
   state = await invoke<AppStateSnapshot>("pause_notifications_1h");
@@ -867,6 +942,9 @@ setAdblockEl.addEventListener("change", () => {
 });
 setCustomTitlebarEl.addEventListener("change", () => {
   void saveSettingsPatch({ customTitlebar: setCustomTitlebarEl.checked });
+});
+setMiniModeEl.addEventListener("change", () => {
+  void saveSettingsPatch({ miniMode: setMiniModeEl.checked });
 });
 setOpenExternalEl.addEventListener("change", () => {
   void saveSettingsPatch({ openExternalInBrowser: setOpenExternalEl.checked });
@@ -960,10 +1038,128 @@ async function adjustActiveZoom(delta: number | "reset") {
   });
 }
 
+// Draggable sidebar resize handle (works for Left, Right, Top & Bottom layouts)
+sidebarResizerEl.addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  sidebarResizerEl.classList.add("resizing");
+  const mode = state.settings.layoutMode || "vertical-left";
+  const isHorizontal = mode === "horizontal-top" || mode === "horizontal-bottom";
+
+  const onMove = (ev: MouseEvent) => {
+    if (isHorizontal) {
+      const tbH = state.settings.customTitlebar ? 36 : 0;
+      const barH =
+        mode === "horizontal-top"
+          ? ev.clientY - tbH
+          : window.innerHeight - ev.clientY;
+      const iconSz = Math.max(24, Math.min(64, Math.round(barH - 18)));
+      document.documentElement.style.setProperty("--icon-size", `${iconSz}px`);
+      setIconSizeEl.value = String(iconSz);
+      iconSizeValEl.textContent = `${iconSz}px`;
+    } else {
+      const width =
+        mode === "vertical-left"
+          ? ev.clientX
+          : window.innerWidth - ev.clientX;
+      const clamped = Math.max(40, Math.min(110, Math.round(width)));
+      document.documentElement.style.setProperty("--sidebar-width", `${clamped}px`);
+      setSidebarWidthEl.value = String(clamped);
+      sidebarWidthValEl.textContent = `${clamped}px`;
+    }
+  };
+
+  const onUp = () => {
+    sidebarResizerEl.classList.remove("resizing");
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+    if (isHorizontal) {
+      void saveSettingsPatch({ miniMode: false, iconSize: Number(setIconSizeEl.value) });
+    } else {
+      void saveSettingsPatch({ miniMode: false, sidebarWidth: Number(setSidebarWidthEl.value) });
+    }
+  };
+
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+});
+
+// Ctrl+K Quick Switcher
+interface QuickItem {
+  label: string;
+  sub: string;
+  run: () => void | Promise<void>;
+}
+
+function renderQuickResults(query = "") {
+  const q = query.trim().toLowerCase();
+  const items: QuickItem[] = [
+    ...state.services.map((s) => ({
+      label: `${s.emojiTag ? `${s.emojiTag} ` : ""}${s.name}`,
+      sub: state.sleepingIds.includes(s.id) ? "Wake sleeping service" : "Switch to service",
+      run: () => switchService(s.id),
+    })),
+    {
+      label: "Add a Service…",
+      sub: "Ctrl+N",
+      run: () => openAddModal(),
+    },
+    {
+      label: state.settings.miniMode ? "Exit Mini Mode" : "Enable Mini Mode",
+      sub: "Appearance",
+      run: async () => {
+        await saveSettingsPatch({ miniMode: !state.settings.miniMode });
+        await closeAllOverlays();
+      },
+    },
+    {
+      label: state.settings.globalMute ? "Disable Do Not Disturb" : "Enable Do Not Disturb",
+      sub: "Notifications",
+      run: async () => {
+        await saveSettingsPatch({ globalMute: !state.settings.globalMute });
+        await closeAllOverlays();
+      },
+    },
+    {
+      label: "Open Settings",
+      sub: "Ctrl+,",
+      run: () => openSettingsModal(),
+    },
+  ].filter((it) => !q || it.label.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q));
+
+  quickResultsEl.innerHTML = "";
+  items.forEach((it, idx) => {
+    const row = document.createElement("button");
+    row.className = "quick-row" + (idx === 0 ? " selected" : "");
+    row.innerHTML = `<span>${it.label}</span><span class="quick-row-sub">${it.sub}</span>`;
+    row.addEventListener("click", () => void it.run());
+    quickResultsEl.appendChild(row);
+  });
+}
+
+async function openQuickSwitcher() {
+  await closeAllOverlays();
+  quickInputEl.value = "";
+  renderQuickResults("");
+  modalQuickEl.classList.remove("hidden");
+  await setOverlayOpen(true);
+  quickInputEl.focus();
+}
+
+quickInputEl.addEventListener("input", () => renderQuickResults(quickInputEl.value));
+quickInputEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const first = quickResultsEl.querySelector<HTMLButtonElement>(".quick-row");
+    first?.click();
+  }
+});
+
 function handleShortcutAction(action: string) {
   if (action.startsWith("switch:")) {
     const idx = Number(action.slice(7));
     if (state.services[idx]) void switchService(state.services[idx].id);
+  } else if (action === "quick-switcher") {
+    void openQuickSwitcher();
   } else if (action === "reload") {
     void reloadService();
   } else if (action === "add") {
@@ -990,6 +1186,9 @@ window.addEventListener("keydown", (e) => {
     if (num >= 1 && num <= 9) {
       e.preventDefault();
       handleShortcutAction(`switch:${num - 1}`);
+    } else if (e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      handleShortcutAction("quick-switcher");
     } else if (e.key.toLowerCase() === "r") {
       e.preventDefault();
       handleShortcutAction("reload");

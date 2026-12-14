@@ -2,18 +2,26 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.6.0] - 2026-12-14
+### Added
+- **Shared Low-RAM WebView2 Engine + Auto-Isolated Multi-Account Profiles:** Unique services now share a single WebView2 browser/GPU/network process group while 2nd+ accounts of the same service automatically receive isolated profiles — cutting 4-service process count in half (`36 → 18`) and private RAM by **~65%** (`2,855 MiB → 987 MiB`).
+- **RAM-Saving Sleep Mode & Idle Auto-Sleep Timers:** Middle-click any icon or right-click → *Put to sleep (free RAM)* to unload inactive WebView2 tabs immediately, or configure per-service idle auto-sleep timers (*15m / 30m / 1h / 2h*) in *Customize…*.
+- **Draggable Sidebar Resizer & Mini Mode:** Drag the inner edge of the sidebar/bar in any layout to resize live, or enable **Mini Mode** (`42px` rail / `26px` crisp icons) for maximum screen real estate.
+- **`Ctrl+K` Quick Switcher:** Spotlight-style glass command palette to jump to services, wake sleeping apps, toggle Mini Mode / DND, or open Settings.
+- **Launch with Windows & Start Minimized to Tray:** Native Windows Registry startup integration (`HKCU\...\Run`) in *Settings → General*.
+- **1-Click "Test Badge" Button:** Simulate 3 unread messages for 6 seconds in *Settings → General* to verify sidebar pills, tray red dot, taskbar overlay, Per-Service Mute, and Quiet Hours.
+
+### Fixed
+- **Google Passkey Redirects:** Same-domain Google post-auth callbacks (e.g. `mail.google.com/?...`) now navigate in-place inside the service webview instead of opening in the external browser.
+- **Dynamic Top Bar & Bottom Dock Height:** Horizontal bar height now scales dynamically with Icon Size (`iconSize + 18px`) in both CSS and Rust bounds, eliminating icon clipping into the titlebar.
+
 ## [0.5.0] - 2026-12-14
 ### Added
-- **System Tray & Minimize-to-Tray:** Native Windows tray icon with left-click Show/Hide toggle, right-click menu (*Show / Hide*, *Pause Notifications 1h*, *Toggle Mute All (DND)*, *Quit Trelli*), and configurable close-to-tray behavior in *Settings → General*.
-- **Event-Driven Live Unread Badges:** Uses WebView2's native `DocumentTitleChanged` hook (0% CPU polling) to detect unread counts across messengers and display live red badge pills on sidebar icons.
-- **Dynamic Tray Red Dot & Taskbar Overlay Badge:** Automatically draws a crisp red unread dot onto the tray icon and Windows taskbar button whenever any unmuted service has unread messages.
-- **Per-Service Mute, DND & Quiet Hours:** Mute individual apps (badge updates quietly), toggle global Do Not Disturb from the sidebar bell or tray, pause notifications for 1 hour, or schedule Quiet Hours (supports midnight wrap-around like `19:00` → `08:00`).
+- System Tray, Minimize-to-Tray, event-driven live unread count badges (`DocumentTitleChanged`), dynamic Tray Red Dot + Windows Taskbar overlay badge, Per-Service Mute, DND / 1h Pause, and Quiet Hours.
 
 ## [0.4.0] - 2026-12-14
 ### Added
-- **Built-In Native Rust Ad & Tracker Blocker** (uBlock / EasyList rules at WebView2 network layer + live blocked counter).
-- **Per-Site Dark Mode** (*System*, *Native Dark*, *Force Dark CSS* with image/video protection).
-- **Continuous Live Sliders** for Sidebar Width (`48–96px`) and Icon Size (`32–64px`), and General-first Settings tab order.
+- Built-in native Rust Ad & Tracker Blocker (uBlock / EasyList rules), Per-Site Dark Mode (*System / Native Dark / Force Dark CSS*), continuous Sidebar Width & Icon Size sliders, and General-first Settings.
 
 ## [0.3.0] - 2026-12-14
 ### Added

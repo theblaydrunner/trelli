@@ -1,5 +1,5 @@
 use crate::adblock::AdBlocker;
-use crate::config::{profile_dir, ServiceInstance, HORIZONTAL_BAR_HEIGHT};
+use crate::config::{service_data_dir, ServiceInstance};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 use url::Url;
@@ -7,6 +7,7 @@ use url::Url;
 #[derive(Debug, Clone)]
 pub struct LayoutMetrics {
     pub sidebar_width: f64,
+    pub horizontal_height: f64,
     pub titlebar_height: f64,
     pub layout_mode: String,
 }
@@ -88,6 +89,7 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
     const AUTH_SUFFIXES: &[&str] = &[
         "accounts.google.com",
         "accounts.youtube.com",
+        "myaccount.google.com",
         "login.microsoftonline.com",
         "login.live.com",
         "account.live.com",
@@ -124,7 +126,7 @@ pub fn compute_bounds(
 ) -> (LogicalPosition<f64>, LogicalSize<f64>) {
     let tb = layout.titlebar_height;
     let sw = layout.sidebar_width;
-    let hb = HORIZONTAL_BAR_HEIGHT;
+    let hb = layout.horizontal_height;
 
     match layout.layout_mode.as_str() {
         "vertical-right" => (
@@ -251,8 +253,9 @@ fn attach_native_hooks(
                 let shortcut: Option<String> = match vk {
                     0x31..=0x39 => Some(format!("switch:{}", vk - 0x31)),
                     0x30 => Some("zoom:reset".to_string()),
-                    0x52 => Some("reload".to_string()),
-                    0x4E => Some("add".to_string()),
+                    0x4B => Some("quick-switcher".to_string()), // Ctrl+K
+                    0x52 => Some("reload".to_string()),         // Ctrl+R
+                    0x4E => Some("add".to_string()),            // Ctrl+N
                     v if v == VK_OEM_COMMA.0 as u32 => Some("settings".to_string()),
                     v if v == VK_OEM_PLUS.0 as u32 || v == VK_ADD.0 as u32 => {
                         Some("zoom:in".to_string())
@@ -377,13 +380,15 @@ pub fn ensure_service_webview(
         Url::parse(&service.url).map_err(|e| format!("Invalid URL '{}': {e}", service.url))?;
     let service_base = parsed_url.host_str().map(base_domain).unwrap_or_default();
 
-    let data_dir = profile_dir(app, &service.id)?;
+    let data_dir = service_data_dir(app, service)?;
     let window = app
         .get_window("main")
         .ok_or_else(|| "Main window not found".to_string())?;
 
     let nav_base = service_base.clone();
     let popup_base = service_base;
+    let popup_app = app.clone();
+    let popup_label = label.clone();
     let init_script = force_dark_init_script(service.dark_mode == "force-dark");
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
@@ -399,18 +404,33 @@ pub fn ensure_service_webview(
             }
         })
         .on_new_window(move |url, _features| {
-            let is_auth_popup = url
-                .host_str()
-                .map(|h| {
-                    let l = h.to_ascii_lowercase();
-                    l.contains("accounts.google.com")
-                        || l.contains("login.microsoftonline.com")
-                        || l.contains("appleid.apple.com")
-                        || (popup_base == "messenger.com" && l.ends_with("facebook.com"))
-                })
-                .unwrap_or(false);
+            // Fix for Google Passkey / SSO post-auth callbacks (e.g. mail.google.com/?...)
+            // Navigate same-domain callbacks inside the service webview instead of opening Firefox!
+            if should_keep_in_webview(&url, &popup_base) {
+                let is_oauth_popup = url
+                    .host_str()
+                    .map(|h| {
+                        let l = h.to_ascii_lowercase();
+                        l.contains("accounts.google.com")
+                            || l.contains("login.microsoftonline.com")
+                            || l.contains("appleid.apple.com")
+                            || (popup_base == "messenger.com" && l.ends_with("facebook.com"))
+                    })
+                    .unwrap_or(false);
 
-            if is_auth_popup || !open_external_in_browser {
+                if is_oauth_popup {
+                    return NewWindowResponse::Allow;
+                }
+
+                // Same-domain target="_blank" (e.g. Google Passkey finishing into mail.google.com):
+                // navigate the existing service webview cleanly in-place.
+                if let Some(wv) = popup_app.get_webview(&popup_label) {
+                    let _ = wv.navigate(url);
+                }
+                return NewWindowResponse::Deny;
+            }
+
+            if !open_external_in_browser {
                 NewWindowResponse::Allow
             } else {
                 let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
@@ -451,10 +471,12 @@ pub fn apply_service_dark_mode(app: &AppHandle, service_id: &str, dark_mode: &st
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sync_visibility(
     app: &AppHandle,
     services: &[ServiceInstance],
     active_service_id: Option<&str>,
+    sleeping_ids: &std::collections::HashSet<String>,
     overlay_open: bool,
     layout: &LayoutMetrics,
     adblocker: &AdBlocker,
@@ -464,9 +486,14 @@ pub fn sync_visibility(
 
     for svc in services {
         let label = service_label(&svc.id);
-        let is_active = !overlay_open && active_service_id == Some(svc.id.as_str());
+        let is_sleeping = sleeping_ids.contains(&svc.id);
+        let is_active = !overlay_open && !is_sleeping && active_service_id == Some(svc.id.as_str());
 
         if let Some(wv) = app.get_webview(&label) {
+            if is_sleeping {
+                let _ = wv.close();
+                continue;
+            }
             if let Some((pos, size)) = bounds {
                 let _ = wv.set_position(pos);
                 let _ = wv.set_size(size);
@@ -539,6 +566,9 @@ mod tests {
         let google_auth = Url::parse("https://accounts.google.com/signin").unwrap();
         assert!(should_keep_in_webview(&google_auth, "slack.com"));
 
+        let gmail_passkey_redirect = Url::parse("https://mail.google.com/mail/u/0/").unwrap();
+        assert!(should_keep_in_webview(&gmail_passkey_redirect, "google.com"));
+
         let external = Url::parse("https://news.ycombinator.com/item?id=1").unwrap();
         assert!(!should_keep_in_webview(&external, "whatsapp.com"));
     }
@@ -547,6 +577,7 @@ mod tests {
     fn computes_all_four_layout_bounds() {
         let mut m = LayoutMetrics {
             sidebar_width: 64.0,
+            horizontal_height: 60.0,
             titlebar_height: 36.0,
             layout_mode: "vertical-left".into(),
         };
@@ -559,10 +590,10 @@ mod tests {
 
         m.layout_mode = "horizontal-top".into();
         let (p, s) = compute_bounds(1200.0, 800.0, &m);
-        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 88.0, 1200.0, 712.0));
+        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 96.0, 1200.0, 704.0));
 
         m.layout_mode = "horizontal-bottom".into();
         let (p, s) = compute_bounds(1200.0, 800.0, &m);
-        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 712.0));
+        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 704.0));
     }
 }

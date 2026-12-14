@@ -1,7 +1,7 @@
 {
   "name": "trelli",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Ultra-lightweight, 100% local desktop messenger & web-app hub for Windows",
   "type": "module",
   "scripts": {
