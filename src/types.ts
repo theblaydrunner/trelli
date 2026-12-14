@@ -10,6 +10,8 @@ export interface ServiceInstance {
   emojiTag?: string | null;
   zoomFactor: number;
   darkMode: DarkModePolicy;
+  muted: boolean;
+  muteDuringQuietHours: boolean;
 }
 
 export type IconPack = "glass" | "oled-neon" | "vivid" | "mono";
@@ -38,6 +40,12 @@ export interface AppSettings {
   iconPack: IconPack;
   defaultDarkMode: DarkModePolicy;
   adblockEnabled: boolean;
+  minimizeToTray: boolean;
+  globalMute: boolean;
+  pauseUntilEpoch?: number | null;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
   openExternalInBrowser: boolean;
   showShortcutHints: boolean;
   confirmBeforeRemove: boolean;
@@ -50,6 +58,8 @@ export interface AppStateSnapshot {
   dataDir: string;
   version: string;
   blockedRequests: number;
+  unreadCounts: Record<string, number>;
+  inQuietHours: boolean;
 }
 
 export type CatalogCategory =

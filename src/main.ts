@@ -32,13 +32,21 @@ let state: AppStateSnapshot = {
     iconPack: "glass",
     defaultDarkMode: "native-dark",
     adblockEnabled: true,
+    minimizeToTray: true,
+    globalMute: false,
+    pauseUntilEpoch: null,
+    quietHoursEnabled: false,
+    quietHoursStart: "19:00",
+    quietHoursEnd: "08:00",
     openExternalInBrowser: true,
     showShortcutHints: true,
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.4.0",
+  version: "0.5.0",
   blockedRequests: 0,
+  unreadCounts: {},
+  inQuietHours: false,
 };
 
 let editingServiceId: string | null = null;
@@ -75,8 +83,18 @@ const emojiPickerEl = document.getElementById("emoji-picker")!;
 const colorPickerEl = document.getElementById("color-picker")!;
 const svcZoomLabelEl = document.getElementById("svc-zoom-label")!;
 const svcDarkModeEl = document.getElementById("svc-dark-mode")!;
+const svcEditMutedEl = document.getElementById("svc-edit-muted") as HTMLInputElement;
+const svcEditQuietEl = document.getElementById("svc-edit-quiet") as HTMLInputElement;
+const btnDndEl = document.getElementById("btn-dnd")!;
 
 const modalSettingsEl = document.getElementById("modal-settings")!;
+const setMinimizeTrayEl = document.getElementById("set-minimize-tray") as HTMLInputElement;
+const setGlobalMuteEl = document.getElementById("set-global-mute") as HTMLInputElement;
+const btnPause1hEl = document.getElementById("btn-pause-1h")!;
+const pauseStatusPillEl = document.getElementById("pause-status-pill")!;
+const setQuietEnabledEl = document.getElementById("set-quiet-enabled") as HTMLInputElement;
+const setQuietStartEl = document.getElementById("set-quiet-start") as HTMLInputElement;
+const setQuietEndEl = document.getElementById("set-quiet-end") as HTMLInputElement;
 const setAdblockEl = document.getElementById("set-adblock") as HTMLInputElement;
 const adblockCounterEl = document.getElementById("adblock-counter")!;
 const setCustomTitlebarEl = document.getElementById("set-custom-titlebar") as HTMLInputElement;
@@ -148,9 +166,22 @@ function applyChromeSettings() {
   }
 }
 
+function isPausedNow(): boolean {
+  const until = state.settings.pauseUntilEpoch;
+  return typeof until === "number" && until > Math.floor(Date.now() / 1000);
+}
+
 function renderSidebar() {
   applyChromeSettings();
   serviceListEl.innerHTML = "";
+
+  const silenced = state.settings.globalMute || isPausedNow();
+  btnDndEl.classList.toggle("dnd-active", silenced);
+  btnDndEl.title = state.settings.globalMute
+    ? "Do Not Disturb ON (click to unmute)"
+    : isPausedNow()
+      ? "Notifications paused for 1h (click to toggle DND)"
+      : "Notifications active (click to toggle DND)";
 
   state.services.forEach((svc, idx) => {
     const btn = document.createElement("button");
@@ -160,10 +191,17 @@ function renderSidebar() {
     btn.dataset.id = svc.id;
 
     const hint = state.settings.showShortcutHints && idx < 9 ? ` (Ctrl+${idx + 1})` : "";
-    btn.title = `${svc.name}${hint}`;
+    btn.title = `${svc.name}${svc.muted ? " [Muted]" : ""}${hint}`;
 
+    const unread = state.unreadCounts[svc.id] || 0;
+    const isMutedEffective =
+      svc.muted || silenced || (state.inQuietHours && svc.muteDuringQuietHours);
+    const unreadHtml =
+      unread > 0
+        ? `<span class="unread-badge${isMutedEffective ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
+        : "";
     const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
-    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${badgeHtml}`;
+    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${unreadHtml}${badgeHtml}`;
 
     btn.addEventListener("click", () => {
       void switchService(svc.id);
@@ -312,6 +350,8 @@ async function openServiceSettingsModal(serviceId: string) {
   editingZoom = svc.zoomFactor || 1.0;
   editingDarkMode = svc.darkMode || "native-dark";
   svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
+  svcEditMutedEl.checked = Boolean(svc.muted);
+  svcEditQuietEl.checked = Boolean(svc.muteDuringQuietHours);
   svcDarkModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.dm === editingDarkMode);
   });
@@ -394,6 +434,14 @@ function rgbMatchesHex(rgb: string, hex: string): boolean {
 }
 
 function renderSettingsModal() {
+  setMinimizeTrayEl.checked = state.settings.minimizeToTray;
+  setGlobalMuteEl.checked = state.settings.globalMute;
+  const paused = isPausedNow();
+  pauseStatusPillEl.classList.toggle("hidden", !paused);
+  btnPause1hEl.textContent = paused ? "Resume" : "Pause 1h";
+  setQuietEnabledEl.checked = state.settings.quietHoursEnabled;
+  setQuietStartEl.value = state.settings.quietHoursStart || "19:00";
+  setQuietEndEl.value = state.settings.quietHoursEnd || "08:00";
   setAdblockEl.checked = state.settings.adblockEnabled;
   adblockCounterEl.textContent = `${state.blockedRequests.toLocaleString()} blocked`;
   setCustomTitlebarEl.checked = state.settings.customTitlebar;
@@ -674,6 +722,9 @@ document.getElementById("tb-close")!.addEventListener("click", () => void appWin
 document.getElementById("btn-add-service")!.addEventListener("click", () => void openAddModal());
 document.getElementById("btn-empty-add")!.addEventListener("click", () => void openAddModal());
 document.getElementById("btn-reload")!.addEventListener("click", () => void reloadService());
+btnDndEl.addEventListener("click", () => {
+  void saveSettingsPatch({ globalMute: !state.settings.globalMute });
+});
 document.getElementById("btn-settings")!.addEventListener("click", () => void openSettingsModal());
 
 // Close modal buttons & backdrop clicks
@@ -738,6 +789,8 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       emojiTag: editingEmoji,
       zoomFactor: editingZoom,
       darkMode: editingDarkMode,
+      muted: svcEditMutedEl.checked,
+      muteDuringQuietHours: svcEditQuietEl.checked,
     },
   });
   await closeAllOverlays();
@@ -789,6 +842,26 @@ document.querySelectorAll(".settings-tab").forEach((tab) => {
   });
 });
 
+setMinimizeTrayEl.addEventListener("change", () => {
+  void saveSettingsPatch({ minimizeToTray: setMinimizeTrayEl.checked });
+});
+setGlobalMuteEl.addEventListener("change", () => {
+  void saveSettingsPatch({ globalMute: setGlobalMuteEl.checked });
+});
+btnPause1hEl.addEventListener("click", async () => {
+  state = await invoke<AppStateSnapshot>("pause_notifications_1h");
+  renderSidebar();
+  renderSettingsModal();
+});
+setQuietEnabledEl.addEventListener("change", () => {
+  void saveSettingsPatch({ quietHoursEnabled: setQuietEnabledEl.checked });
+});
+setQuietStartEl.addEventListener("change", () => {
+  void saveSettingsPatch({ quietHoursStart: setQuietStartEl.value });
+});
+setQuietEndEl.addEventListener("change", () => {
+  void saveSettingsPatch({ quietHoursEnd: setQuietEndEl.value });
+});
 setAdblockEl.addEventListener("change", () => {
   void saveSettingsPatch({ adblockEnabled: setAdblockEl.checked });
 });
@@ -938,6 +1011,15 @@ async function init() {
   // Listen for native WebView2 accelerator shortcuts from focused child services.
   await listen<string>("trelli://shortcut", (event) => {
     handleShortcutAction(event.payload);
+  });
+
+  // Live state sync for tray menu toggles & event-driven unread badge updates.
+  await listen<AppStateSnapshot>("trelli://state-sync", (event) => {
+    state = event.payload;
+    renderSidebar();
+    if (!modalSettingsEl.classList.contains("hidden")) {
+      renderSettingsModal();
+    }
   });
 }
 

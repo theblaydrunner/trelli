@@ -2,22 +2,26 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.5.0] - 2026-12-14
+### Added
+- **System Tray & Minimize-to-Tray:** Native Windows tray icon with left-click Show/Hide toggle, right-click menu (*Show / Hide*, *Pause Notifications 1h*, *Toggle Mute All (DND)*, *Quit Trelli*), and configurable close-to-tray behavior in *Settings → General*.
+- **Event-Driven Live Unread Badges:** Uses WebView2's native `DocumentTitleChanged` hook (0% CPU polling) to detect unread counts across messengers and display live red badge pills on sidebar icons.
+- **Dynamic Tray Red Dot & Taskbar Overlay Badge:** Automatically draws a crisp red unread dot onto the tray icon and Windows taskbar button whenever any unmuted service has unread messages.
+- **Per-Service Mute, DND & Quiet Hours:** Mute individual apps (badge updates quietly), toggle global Do Not Disturb from the sidebar bell or tray, pause notifications for 1 hour, or schedule Quiet Hours (supports midnight wrap-around like `19:00` → `08:00`).
+
 ## [0.4.0] - 2026-12-14
 ### Added
-- **Built-In Native Rust Ad & Tracker Blocker:** Intercepts and blocks ads & trackers at the WebView2 network layer (`AddWebResourceRequested`) using curated uBlock Origin / EasyList rules with zero JS extension RAM overhead and a live blocked-requests counter in *Settings → General*.
-- **Per-Site Dark Mode:** Choose *System*, *Native Dark* (`prefers-color-scheme: dark`), or *Force Dark CSS* (Dark Reader–style inversion with image/video/SVG protection) globally or per individual service — applied live with zero reload.
-- **Continuous Live Sliders:** Smoothly adjust **Sidebar Width (`48px–96px`)** and **Icon Size (`32px–64px`)** in *Settings → Appearance*.
-- **General-First Settings Navigation:** Reordered Settings so *General* is the default first tab.
+- **Built-In Native Rust Ad & Tracker Blocker** (uBlock / EasyList rules at WebView2 network layer + live blocked counter).
+- **Per-Site Dark Mode** (*System*, *Native Dark*, *Force Dark CSS* with image/video protection).
+- **Continuous Live Sliders** for Sidebar Width (`48–96px`) and Icon Size (`32–64px`), and General-first Settings tab order.
 
 ## [0.3.0] - 2026-12-14
 ### Added
-- **Moddable Layout Engine:** Switch live between **Left Rail**, **Right Rail**, **Top Bar**, and **Bottom Dock**.
-- **8 Crafted Themes + Custom Accent Override:** *Liquid Glass*, *Apple Light*, *OLED Black*, *Ocean*, *Forest*, *Lavender*, *Sakura*, and *Paper*.
-- **Per-Service Zoom (`Ctrl + +` / `-` / `0`)** and **Transparent Neon Glow Icons**.
+- Moddable Layout Engine (*Left Rail, Right Rail, Top Bar, Bottom Dock*), 8 Themes + custom accents, transparent Neon Glow icons, and Per-Service Zoom (`Ctrl + +`/`-`/`0`).
 
 ## [0.2.0] - 2026-12-14
 ### Added
-- Liquid Glass UI redesign, custom frosted glass logo, 4 Icon Packs, 31-service catalog, per-service emoji tags, Settings menu, context-aware right-click menus, drag-and-drop reordering, native Win32 shortcuts, and Windows WebView2 STA deadlock fix.
+- Liquid Glass UI redesign, custom frosted glass logo, 4 Icon Packs, 31-service catalog, emoji tags, Settings menu, context-aware right-click menus, drag-and-drop reordering, native Win32 shortcuts, and Windows WebView2 STA deadlock fix.
 
 ## [0.1.0] - 2026-12-14
 ### Added

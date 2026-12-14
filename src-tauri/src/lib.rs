@@ -1,5 +1,6 @@
 mod adblock;
 mod config;
+mod notifications;
 mod webviews;
 
 use adblock::AdBlocker;
@@ -7,20 +8,30 @@ use config::{
     data_root, load_config, profile_dir, save_config, AppConfig, AppSettings, ServiceInstance,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use url::Url;
 use uuid::Uuid;
 use webviews::LayoutMetrics;
+
+const TRAY_ID: &str = "main-tray";
 
 struct AppStateInner {
     config: AppConfig,
     overlay_open: bool,
     adblocker: AdBlocker,
+    unread_counts: HashMap<String, u32>,
 }
 
-struct AppState(Mutex<AppStateInner>);
+struct AppState {
+    inner: Mutex<AppStateInner>,
+    quitting: AtomicBool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +42,8 @@ struct AppStateSnapshot {
     data_dir: String,
     version: String,
     blocked_requests: u64,
+    unread_counts: HashMap<String, u32>,
+    in_quiet_hours: bool,
 }
 
 impl AppStateInner {
@@ -40,6 +53,44 @@ impl AppStateInner {
             titlebar_height: self.config.titlebar_height(),
             layout_mode: self.config.settings.layout_mode.clone(),
         }
+    }
+
+    fn is_in_quiet_hours(&self) -> bool {
+        if !self.config.settings.quiet_hours_enabled {
+            return false;
+        }
+        notifications::is_in_quiet_hours(
+            notifications::current_local_minutes(),
+            &self.config.settings.quiet_hours_start,
+            &self.config.settings.quiet_hours_end,
+        )
+    }
+
+    fn is_globally_silenced(&self) -> bool {
+        if self.config.settings.global_mute {
+            return true;
+        }
+        if let Some(until) = self.config.settings.pause_until_epoch {
+            if notifications::current_epoch_secs() < until {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn alertable_unread_total(&self) -> u32 {
+        if self.is_globally_silenced() {
+            return 0;
+        }
+        let quiet = self.is_in_quiet_hours();
+        let mut total = 0u32;
+        for svc in &self.config.services {
+            if svc.muted || (quiet && svc.mute_during_quiet_hours) {
+                continue;
+            }
+            total = total.saturating_add(*self.unread_counts.get(&svc.id).unwrap_or(&0));
+        }
+        total
     }
 
     fn snapshot(&self, app: &AppHandle) -> AppStateSnapshot {
@@ -53,6 +104,75 @@ impl AppStateInner {
             data_dir,
             version: env!("CARGO_PKG_VERSION").to_string(),
             blocked_requests: self.adblocker.blocked_count(),
+            unread_counts: self.unread_counts.clone(),
+            in_quiet_hours: self.is_in_quiet_hours(),
+        }
+    }
+}
+
+pub fn refresh_tray_and_badges(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (alert_total, snapshot) = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        (inner.alertable_unread_total(), inner.snapshot(app))
+    };
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let icon = if alert_total > 0 {
+            notifications::unread_tray_icon().or_else(notifications::normal_tray_icon)
+        } else {
+            notifications::normal_tray_icon()
+        };
+        if let Some(img) = icon {
+            let _ = tray.set_icon(Some(img));
+        }
+        let tip = if alert_total > 0 {
+            format!("Trelli — {alert_total} unread")
+        } else {
+            "Trelli".to_string()
+        };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+
+    if let Some(win) = app.get_window("main") {
+        if alert_total > 0 {
+            let _ = win.set_overlay_icon(Some(notifications::taskbar_unread_badge()));
+        } else {
+            let _ = win.set_overlay_icon(None);
+        }
+    }
+
+    let _ = app.emit("trelli://state-sync", snapshot);
+}
+
+pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
+    let changed = {
+        let state = app.state::<AppState>();
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        let prev = inner.unread_counts.get(service_id).copied().unwrap_or(0);
+        if prev != count {
+            inner.unread_counts.insert(service_id.to_string(), count);
+            true
+        } else {
+            false
+        }
+    };
+
+    if changed {
+        refresh_tray_and_badges(app);
+    }
+}
+
+fn toggle_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_window("main") {
+        let is_visible = win.is_visible().unwrap_or(false);
+        let is_minimized = win.is_minimized().unwrap_or(false);
+        if is_visible && !is_minimized {
+            let _ = win.hide();
+        } else {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
         }
     }
 }
@@ -77,11 +197,13 @@ struct UpdateServicePayload {
     emoji_tag: Option<String>,
     zoom_factor: Option<f64>,
     dark_mode: Option<String>,
+    muted: Option<bool>,
+    mute_during_quiet_hours: Option<bool>,
 }
 
 #[tauri::command]
 fn get_state(app: AppHandle, state: State<'_, AppState>) -> AppStateSnapshot {
-    let inner = state.0.lock().expect("state lock poisoned");
+    let inner = state.inner.lock().expect("state lock poisoned");
     inner.snapshot(&app)
 }
 
@@ -102,7 +224,7 @@ async fn add_service(
     Url::parse(&normalized_url).map_err(|e| format!("Please enter a valid URL: {e}"))?;
 
     let (service, services, active_id, layout, adblocker, open_ext, snapshot) = {
-        let mut inner = state.0.lock().expect("state lock poisoned");
+        let mut inner = state.inner.lock().expect("state lock poisoned");
         let service = ServiceInstance {
             id: Uuid::new_v4().to_string(),
             catalog_id: payload.catalog_id,
@@ -113,6 +235,8 @@ async fn add_service(
             emoji_tag: payload.emoji_tag.filter(|s| !s.trim().is_empty()),
             zoom_factor: 1.0,
             dark_mode: inner.config.settings.default_dark_mode.clone(),
+            muted: false,
+            mute_during_quiet_hours: false,
         };
         inner.config.services.push(service.clone());
         inner.config.active_service_id = Some(service.id.clone());
@@ -150,7 +274,7 @@ async fn switch_service(
     id: String,
 ) -> Result<AppStateSnapshot, String> {
     let (services, active_id, overlay_open, layout, adblocker, open_ext, snapshot) = {
-        let mut inner = state.0.lock().expect("state lock poisoned");
+        let mut inner = state.inner.lock().expect("state lock poisoned");
         if !inner.config.services.iter().any(|s| s.id == id) {
             return Err("Service not found".into());
         }
@@ -193,7 +317,7 @@ async fn update_service(
     }
 
     let (zoom_to_apply, dark_mode_to_apply, snapshot) = {
-        let mut inner = state.0.lock().expect("state lock poisoned");
+        let mut inner = state.inner.lock().expect("state lock poisoned");
         let svc = inner
             .config
             .services
@@ -209,6 +333,12 @@ async fn update_service(
         if let Some(dm) = payload.dark_mode {
             svc.dark_mode = dm;
         }
+        if let Some(m) = payload.muted {
+            svc.muted = m;
+        }
+        if let Some(mq) = payload.mute_during_quiet_hours {
+            svc.mute_during_quiet_hours = mq;
+        }
         let z = svc.zoom_factor;
         let dm = svc.dark_mode.clone();
         save_config(&app, &inner.config)?;
@@ -217,6 +347,7 @@ async fn update_service(
 
     let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
     webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply);
+    refresh_tray_and_badges(&app);
     Ok(snapshot)
 }
 
@@ -229,7 +360,7 @@ async fn set_service_zoom(
 ) -> Result<AppStateSnapshot, String> {
     let clamped = (zoom_factor.clamp(0.5, 2.0) * 100.0).round() / 100.0;
     let (target_id, snapshot) = {
-        let mut inner = state.0.lock().expect("state lock poisoned");
+        let mut inner = state.inner.lock().expect("state lock poisoned");
         let target = id
             .or_else(|| inner.config.active_service_id.clone())
             .ok_or_else(|| "No active service".to_string())?;
@@ -254,7 +385,7 @@ fn reorder_services(
     state: State<'_, AppState>,
     ordered_ids: Vec<String>,
 ) -> Result<AppStateSnapshot, String> {
-    let mut inner = state.0.lock().expect("state lock poisoned");
+    let mut inner = state.inner.lock().expect("state lock poisoned");
     let mut reordered = Vec::with_capacity(inner.config.services.len());
 
     for id in &ordered_ids {
@@ -282,8 +413,9 @@ async fn remove_service(
     webviews::close_service_webview(&app, &id);
 
     let (services, active_id, overlay_open, layout, adblocker, open_ext, snapshot) = {
-        let mut inner = state.0.lock().expect("state lock poisoned");
+        let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.config.services.retain(|s| s.id != id);
+        inner.unread_counts.remove(&id);
         if inner.config.active_service_id.as_deref() == Some(id.as_str()) {
             inner.config.active_service_id = inner.config.services.first().map(|s| s.id.clone());
         }
@@ -312,6 +444,7 @@ async fn remove_service(
         &adblocker,
         open_ext,
     );
+    refresh_tray_and_badges(&app);
 
     Ok(snapshot)
 }
@@ -323,7 +456,7 @@ async fn reload_service(
     id: Option<String>,
 ) -> Result<(), String> {
     let target_id = {
-        let inner = state.0.lock().expect("state lock poisoned");
+        let inner = state.inner.lock().expect("state lock poisoned");
         id.or_else(|| inner.config.active_service_id.clone())
     };
 
@@ -343,7 +476,7 @@ async fn update_settings(
     settings.icon_size = settings.icon_size.clamp(32.0, 64.0);
 
     let (services, layout, custom_titlebar, snapshot) = {
-        let mut inner = state.0.lock().expect("state lock poisoned");
+        let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.adblocker.set_enabled(settings.adblock_enabled);
         inner.config.settings = settings;
         save_config(&app, &inner.config)?;
@@ -359,7 +492,34 @@ async fn update_settings(
         let _ = win.set_decorations(!custom_titlebar);
     }
     webviews::resize_all(&app, &services, &layout);
+    refresh_tray_and_badges(&app);
 
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn pause_notifications_1h(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppStateSnapshot, String> {
+    let snapshot = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        let now = notifications::current_epoch_secs();
+        let already_paused = inner
+            .config
+            .settings
+            .pause_until_epoch
+            .map(|t| t > now)
+            .unwrap_or(false);
+        inner.config.settings.pause_until_epoch = if already_paused {
+            None
+        } else {
+            Some(now + 3600)
+        };
+        save_config(&app, &inner.config)?;
+        inner.snapshot(&app)
+    };
+    refresh_tray_and_badges(&app);
     Ok(snapshot)
 }
 
@@ -370,7 +530,7 @@ async fn set_overlay_open(
     open: bool,
 ) -> Result<(), String> {
     let (services, active_id, layout, adblocker, open_ext) = {
-        let mut inner = state.0.lock().expect("state lock poisoned");
+        let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.overlay_open = open;
         (
             inner.config.services.clone(),
@@ -406,6 +566,12 @@ fn open_external_url(url: String) -> Result<(), String> {
         .map_err(|e| format!("Failed to open URL: {e}"))
 }
 
+#[tauri::command]
+fn quit_app(app: AppHandle, state: State<'_, AppState>) {
+    state.quitting.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -432,24 +598,104 @@ pub fn run() {
                 layout_mode: config.settings.layout_mode.clone(),
             };
 
-            app.manage(AppState(Mutex::new(AppStateInner {
-                config,
-                overlay_open: false,
-                adblocker: adblocker.clone(),
-            })));
+            app.manage(AppState {
+                inner: Mutex::new(AppStateInner {
+                    config,
+                    overlay_open: false,
+                    adblocker: adblocker.clone(),
+                    unread_counts: HashMap::new(),
+                }),
+                quitting: AtomicBool::new(false),
+            });
+
+            // Build native Windows System Tray with menu & unread red dot support
+            let show_item = MenuItem::with_id(app, "tray-show", "Show / Hide Trelli", true, None::<&str>)?;
+            let pause_item = MenuItem::with_id(app, "tray-pause", "Pause Notifications (1h)", true, None::<&str>)?;
+            let mute_item = MenuItem::with_id(app, "tray-mute", "Toggle Mute All (DND)", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "tray-quit", "Quit Trelli", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&show_item, &pause_item, &mute_item, &sep, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+                .menu(&tray_menu)
+                .tooltip("Trelli")
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        toggle_main_window(tray.app_handle());
+                    }
+                })
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "tray-show" => toggle_main_window(app),
+                    "tray-pause" => {
+                        let state = app.state::<AppState>();
+                        {
+                            let mut inner = state.inner.lock().expect("state lock poisoned");
+                            let now = notifications::current_epoch_secs();
+                            let paused = inner
+                                .config
+                                .settings
+                                .pause_until_epoch
+                                .map(|t| t > now)
+                                .unwrap_or(false);
+                            inner.config.settings.pause_until_epoch =
+                                if paused { None } else { Some(now + 3600) };
+                            let _ = save_config(app, &inner.config);
+                        }
+                        refresh_tray_and_badges(app);
+                    }
+                    "tray-mute" => {
+                        let state = app.state::<AppState>();
+                        {
+                            let mut inner = state.inner.lock().expect("state lock poisoned");
+                            inner.config.settings.global_mute = !inner.config.settings.global_mute;
+                            let _ = save_config(app, &inner.config);
+                        }
+                        refresh_tray_and_badges(app);
+                    }
+                    "tray-quit" => {
+                        let state = app.state::<AppState>();
+                        state.quitting.store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
+                    _ => {}
+                });
+
+            if let Some(icon) = notifications::normal_tray_icon() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
 
             if let Some(main_win) = app.get_window("main") {
                 let _ = main_win.set_decorations(!custom_titlebar);
 
-                let resize_handle = handle.clone();
+                let evt_handle = handle.clone();
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                        let state = resize_handle.state::<AppState>();
+                        let state = evt_handle.state::<AppState>();
                         let (svcs, metrics) = {
-                            let inner = state.0.lock().expect("state lock poisoned");
+                            let inner = state.inner.lock().expect("state lock poisoned");
                             (inner.config.services.clone(), inner.layout())
                         };
-                        webviews::resize_all(&resize_handle, &svcs, &metrics);
+                        webviews::resize_all(&evt_handle, &svcs, &metrics);
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        let state = evt_handle.state::<AppState>();
+                        let should_minimize = {
+                            let inner = state.inner.lock().expect("state lock poisoned");
+                            inner.config.settings.minimize_to_tray
+                        };
+                        if should_minimize && !state.quitting.load(Ordering::SeqCst) {
+                            api.prevent_close();
+                            if let Some(w) = evt_handle.get_window("main") {
+                                let _ = w.hide();
+                            }
+                        }
                     }
                     _ => {}
                 });
@@ -474,9 +720,11 @@ pub fn run() {
             remove_service,
             reload_service,
             update_settings,
+            pause_notifications_1h,
             set_overlay_open,
             open_data_folder,
             open_external_url,
+            quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Trelli");

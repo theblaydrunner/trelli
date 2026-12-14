@@ -59,6 +59,12 @@
                 <path d="M21 3v5h-5" />
               </svg>
             </button>
+            <button id="btn-dnd" class="glass-icon-btn" title="Notifications active (click to toggle DND)" aria-label="Toggle Do Not Disturb">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+            </button>
             <button id="btn-settings" class="glass-icon-btn" title="Settings (Ctrl+,)" aria-label="Settings">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3" />
@@ -180,6 +186,30 @@
             </div>
           </section>
 
+          <section class="panel-group">
+            <div class="section-label">Notifications</div>
+            <div class="setting-row-compact">
+              <div>
+                <div class="setting-title">Mute this app</div>
+                <div class="setting-desc">Suppresses tray red dot &amp; alerts. Sidebar badge still updates quietly.</div>
+              </div>
+              <label class="switch">
+                <input id="svc-edit-muted" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="setting-row-compact">
+              <div>
+                <div class="setting-title">Mute during Quiet Hours</div>
+                <div class="setting-desc">Auto-silence during your Quiet Hours schedule (great for work apps).</div>
+              </div>
+              <label class="switch">
+                <input id="svc-edit-quiet" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </section>
+
           <div class="modal-footer-split">
             <div class="footer-left">
               <button id="svc-btn-reload" class="ghost-btn">Reload</button>
@@ -215,6 +245,51 @@
             <!-- General (First Tab) -->
             <div class="settings-pane active" data-pane="general">
               <h3>General</h3>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Close button minimizes to system tray</div>
+                  <div class="setting-desc">Clicking <code>X</code> hides Trelli to the tray so chats stay connected. Use tray menu → Quit to exit.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-minimize-tray" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">
+                    Do Not Disturb (Mute All)
+                    <span id="pause-status-pill" class="stat-pill hidden">Paused</span>
+                  </div>
+                  <div class="setting-desc">Silence all tray &amp; taskbar unread alerts, or pause for 1 hour.</div>
+                </div>
+                <div class="dnd-controls">
+                  <button type="button" id="btn-pause-1h" class="ghost-btn">Pause 1h</button>
+                  <label class="switch">
+                    <input id="set-global-mute" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="setting-block">
+                <div class="slider-header">
+                  <div>
+                    <div class="setting-title">Quiet Hours</div>
+                    <div class="setting-desc">Automatically mute apps marked "Mute during Quiet Hours" (e.g. evening work silence).</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-quiet-enabled" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="quiet-time-row">
+                  <label><span>From</span><input id="set-quiet-start" class="time-input" type="time" value="19:00" /></label>
+                  <label><span>Until</span><input id="set-quiet-end" class="time-input" type="time" value="08:00" /></label>
+                </div>
+              </div>
 
               <div class="setting-row">
                 <div>
@@ -264,7 +339,7 @@
               </div>
 
               <div class="coming-card">
-                <strong>Coming in v0.5.0:</strong> Minimize to system tray, unread red dot &amp; badges, Quiet Hours, and Start with Windows.
+                <strong>Coming in v0.6.0:</strong> RAM-saving manual &amp; idle auto-sleep timers, <code>Ctrl+K</code> Quick Switcher, Launch with Windows, and Global Summon Hotkey.
               </div>
             </div>
 

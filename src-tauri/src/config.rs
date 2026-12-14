@@ -24,6 +24,10 @@ pub struct ServiceInstance {
     /// `"system"` | `"native-dark"` | `"force-dark"`
     #[serde(default = "default_dark_mode")]
     pub dark_mode: String,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub mute_during_quiet_hours: bool,
 }
 
 fn default_zoom() -> f64 {
@@ -56,6 +60,18 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub adblock_enabled: bool,
     #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub global_mute: bool,
+    #[serde(default)]
+    pub pause_until_epoch: Option<u64>,
+    #[serde(default)]
+    pub quiet_hours_enabled: bool,
+    #[serde(default = "default_quiet_start")]
+    pub quiet_hours_start: String,
+    #[serde(default = "default_quiet_end")]
+    pub quiet_hours_end: String,
+    #[serde(default = "default_true")]
     pub open_external_in_browser: bool,
     #[serde(default = "default_true")]
     pub show_shortcut_hints: bool,
@@ -87,6 +103,14 @@ fn default_icon_pack() -> String {
     "glass".to_string()
 }
 
+fn default_quiet_start() -> String {
+    "19:00".to_string()
+}
+
+fn default_quiet_end() -> String {
+    "08:00".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -99,6 +123,12 @@ impl Default for AppSettings {
             icon_pack: default_icon_pack(),
             default_dark_mode: default_dark_mode(),
             adblock_enabled: true,
+            minimize_to_tray: true,
+            global_mute: false,
+            pause_until_epoch: None,
+            quiet_hours_enabled: false,
+            quiet_hours_start: default_quiet_start(),
+            quiet_hours_end: default_quiet_end(),
             open_external_in_browser: true,
             show_shortcut_hints: true,
             confirm_before_remove: true,

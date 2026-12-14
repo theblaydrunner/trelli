@@ -1648,3 +1648,81 @@ kbd {
   cursor: pointer;
   margin-top: 4px;
 }
+
+/* ===== v0.5.0 Unread Badges, DND & Quiet Hours ===== */
+.unread-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  border: 1.5px solid var(--bg-canvas);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.55);
+  pointer-events: none;
+}
+
+.unread-badge.muted {
+  background: var(--text-secondary);
+  box-shadow: none;
+  opacity: 0.85;
+}
+
+.glass-icon-btn.dnd-active {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.14);
+}
+
+.setting-row-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dnd-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.quiet-time-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.quiet-time-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.time-input {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: rgba(6, 8, 13, 0.55);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+:root[data-theme="apple-light"] .time-input,
+:root[data-theme="sakura"] .time-input,
+:root[data-theme="paper"] .time-input {
+  background: rgba(255, 255, 255, 0.85);
+}

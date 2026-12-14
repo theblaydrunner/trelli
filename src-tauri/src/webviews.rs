@@ -197,6 +197,7 @@ fn apply_preferred_color_scheme(_webview: &tauri::Webview, _dark_mode: &str) {}
 fn attach_native_hooks(
     webview: &tauri::Webview,
     app: AppHandle,
+    service_id: String,
     adblocker: AdBlocker,
     dark_mode: String,
 ) {
@@ -206,7 +207,8 @@ fn attach_native_hooks(
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     };
     use webview2_com::{
-        take_pwstr, AcceleratorKeyPressedEventHandler, WebResourceRequestedEventHandler,
+        take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
+        WebResourceRequestedEventHandler,
     };
     use windows::core::{w, Interface, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -315,6 +317,24 @@ fn attach_native_hooks(
                     Ok(())
                 }));
             let _ = core.add_WebResourceRequested(&req_handler, &mut req_token);
+
+            // 4. Event-Driven Unread Badge Detection via DocumentTitleChanged (0% polling)
+            let mut title_token = 0i64;
+            let title_app = app.clone();
+            let title_svc_id = service_id.clone();
+            let title_handler =
+                DocumentTitleChangedEventHandler::create(Box::new(move |sender, _args| {
+                    if let Some(wv_core) = sender {
+                        let mut ptr = PWSTR::null();
+                        if wv_core.DocumentTitle(&mut ptr).is_ok() {
+                            let title = take_pwstr(ptr);
+                            let count = crate::notifications::parse_unread_from_title(&title);
+                            crate::on_service_unread(&title_app, &title_svc_id, count);
+                        }
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_DocumentTitleChanged(&title_handler, &mut title_token);
         }
     });
 }
@@ -323,6 +343,7 @@ fn attach_native_hooks(
 fn attach_native_hooks(
     _webview: &tauri::Webview,
     _app: AppHandle,
+    _service_id: String,
     _adblocker: AdBlocker,
     _dark_mode: String,
 ) {
@@ -405,6 +426,7 @@ pub fn ensure_service_webview(
     attach_native_hooks(
         &webview,
         app.clone(),
+        service.id.clone(),
         adblocker.clone(),
         service.dark_mode.clone(),
     );
