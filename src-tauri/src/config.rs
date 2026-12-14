@@ -6,6 +6,8 @@ use tauri::{AppHandle, Manager};
 pub const DEFAULT_SIDEBAR_WIDTH: f64 = 64.0;
 pub const DEFAULT_ICON_SIZE: f64 = 42.0;
 pub const CUSTOM_TITLEBAR_HEIGHT: f64 = 36.0;
+pub const ADDRESS_BAR_HEIGHT: f64 = 34.0;
+pub const EXPANDED_SIDEBAR_WIDTH: f64 = 196.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +61,14 @@ pub struct AppSettings {
     pub icon_size: f64,
     #[serde(default)]
     pub mini_mode: bool,
+    #[serde(default)]
+    pub expanded_sidebar: bool,
+    #[serde(default)]
+    pub simple_settings: bool,
+    #[serde(default)]
+    pub show_address_bar: bool,
+    #[serde(default = "default_island_offset")]
+    pub island_offset_pct: f64,
     #[serde(default = "default_layout_mode")]
     pub layout_mode: String,
     #[serde(default = "default_theme")]
@@ -135,6 +145,10 @@ fn default_icon_size() -> f64 {
     DEFAULT_ICON_SIZE
 }
 
+fn default_island_offset() -> f64 {
+    50.0
+}
+
 fn default_layout_mode() -> String {
     "vertical-left".to_string()
 }
@@ -182,6 +196,10 @@ impl Default for AppSettings {
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             icon_size: DEFAULT_ICON_SIZE,
             mini_mode: false,
+            expanded_sidebar: false,
+            simple_settings: false,
+            show_address_bar: false,
+            island_offset_pct: 50.0,
             layout_mode: default_layout_mode(),
             theme: default_theme(),
             ui_mode: default_ui_mode(),
@@ -235,8 +253,18 @@ impl AppConfig {
         }
     }
 
+    pub fn address_bar_height(&self) -> f64 {
+        if self.settings.show_address_bar {
+            ADDRESS_BAR_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
     pub fn effective_sidebar_width(&self) -> f64 {
-        if self.settings.mini_mode {
+        if self.settings.expanded_sidebar {
+            EXPANDED_SIDEBAR_WIDTH
+        } else if self.settings.mini_mode {
             44.0
         } else {
             self.settings.sidebar_width.clamp(40.0, 110.0)
@@ -244,6 +272,9 @@ impl AppConfig {
     }
 
     pub fn effective_horizontal_height(&self) -> f64 {
+        if self.settings.layout_mode == "floating-island" {
+            return 52.0;
+        }
         let icon = if self.settings.mini_mode {
             28.0
         } else {

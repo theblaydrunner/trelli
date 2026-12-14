@@ -2,6 +2,13 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.9.7] - 2026-12-15
+### Added
+- **Floating Dynamic Island / Notch Dock Mode:** New 5th layout mode featuring a sleek frosted pill dock with a drag grip so you can position it anywhere along the top edge with zero extra WebView2 RAM overhead.
+- **Top-Right Live RAM Stats Bubble:** Native Win32 process-tree memory monitor pill in the titlebar (emerald / amber / red warning levels) opening a live popover with total RAM, shell RAM, process count, and 1-click **Sleep / Wake** buttons per service.
+- **Simple vs. Advanced Settings & Detailed Sidebar:** Toggle between calm *Simple* and full *Advanced* Settings, and switch between compact icons-only or a **Detailed Sidebar** showing service names beside icons.
+- **Toggleable Address Bar:** Optional slim Back / Forward / Reload / URL / Copy bar above the active web app.
+
 ## [0.9.3] - 2026-12-15
 ### Added
 - **5 Distinct Design-System Themes (`uupm.cc` + `designer-skills`):** *Liquid Glass*, *Swiss Minimal*, *Neo-Brutalist*, *Soft Clay*, and *Cyber OLED* — each with distinct font stacks, borders, shadows, and surface geometry (plus classic palettes).

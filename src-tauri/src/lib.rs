@@ -1,6 +1,7 @@
 mod adblock;
 mod config;
 mod notifications;
+mod stats;
 mod webviews;
 
 use adblock::AdBlocker;
@@ -58,6 +59,7 @@ impl AppStateInner {
             sidebar_width: self.config.effective_sidebar_width(),
             horizontal_height: self.config.effective_horizontal_height(),
             titlebar_height: self.config.titlebar_height(),
+            address_bar_height: self.config.address_bar_height(),
             layout_mode: self.config.settings.layout_mode.clone(),
         }
     }
@@ -804,6 +806,27 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_ram_stats() -> stats::RamStats {
+    stats::collect_ram_stats()
+}
+
+#[tauri::command]
+async fn navigate_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    direction: String,
+) -> Result<(), String> {
+    let target_id = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        inner.config.active_service_id.clone()
+    };
+    if let Some(id) = target_id {
+        webviews::navigate_service_history(&app, &id, &direction);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle, state: State<'_, AppState>) {
     state.quitting.store(true, Ordering::SeqCst);
     app.exit(0);
@@ -837,6 +860,7 @@ pub fn run() {
                 sidebar_width: config.effective_sidebar_width(),
                 horizontal_height: config.effective_horizontal_height(),
                 titlebar_height: config.titlebar_height(),
+                address_bar_height: config.address_bar_height(),
                 layout_mode: config.settings.layout_mode.clone(),
             };
 
@@ -1072,6 +1096,8 @@ pub fn run() {
             import_config_json,
             open_data_folder,
             open_external_url,
+            get_ram_stats,
+            navigate_service,
             quit_app,
         ])
         .run(tauri::generate_context!())

@@ -43,7 +43,12 @@
           </span>
         </div>
 
-        <div class="titlebar-controls">
+        <div class="titlebar-right">
+          <button id="btn-ram-stats" class="ram-pill ram-ok" title="Live RAM & Tab Monitor (click for details)">
+            <span class="ram-dot"></span>
+            <span id="ram-pill-text">-- MB</span>
+          </button>
+          <div class="titlebar-controls">
           <button id="tb-min" class="tb-btn" title="Minimize" aria-label="Minimize">
             <svg viewBox="0 0 12 12" width="11" height="11"><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.2" /></svg>
           </button>
@@ -53,11 +58,13 @@
           <button id="tb-close" class="tb-btn tb-close" title="Close" aria-label="Close">
             <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
           </button>
+          </div>
         </div>
       </header>
 
       <div id="workspace">
         <aside id="sidebar" aria-label="Services">
+          <div id="island-grip" class="island-grip" title="Drag Dynamic Island left or right">⋮⋮</div>
           <nav id="service-list" class="service-list" aria-label="Added services"></nav>
           <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize"></div>
 
@@ -95,6 +102,14 @@
         </aside>
 
         <main id="stage">
+          <!-- Optional Toggleable Address Bar -->
+          <div id="address-bar" class="address-bar hidden">
+            <button id="addr-back" class="addr-btn" title="Back" aria-label="Back">←</button>
+            <button id="addr-fwd" class="addr-btn" title="Forward" aria-label="Forward">→</button>
+            <button id="addr-reload" class="addr-btn" title="Reload" aria-label="Reload">↻</button>
+            <input id="addr-url" class="addr-input" type="text" readonly />
+            <button id="addr-copy" class="addr-btn" title="Copy URL">Copy</button>
+          </div>
           <div id="empty-state" class="empty-state">
             <div class="empty-glass-card">
               <div class="empty-emblem">
@@ -273,7 +288,13 @@
             <h2 id="settings-modal-title">Settings</h2>
             <p class="modal-subtitle">Tune Trelli's chrome, behavior, and local storage.</p>
           </div>
-          <button class="close-btn" data-close="modal-settings" aria-label="Close">&times;</button>
+          <div class="header-right-tools">
+            <div class="segmented" id="set-settings-mode">
+              <button type="button" data-simple="true">Simple</button>
+              <button type="button" data-simple="false">Advanced</button>
+            </div>
+            <button class="close-btn" data-close="modal-settings" aria-label="Close">&times;</button>
+          </div>
         </div>
 
         <div class="settings-shell">
@@ -487,6 +508,10 @@
                     <span class="layout-mini lm-bottom"><b></b><i></i></span>
                     <span>Bottom Dock</span>
                   </button>
+                  <button type="button" class="layout-card" data-layout="floating-island">
+                    <span class="layout-mini lm-island"><i></i><b></b></span>
+                    <span>Notch Island</span>
+                  </button>
                 </div>
               </div>
 
@@ -567,7 +592,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row adv-only">
                 <div>
                   <div class="setting-title">Tile shape</div>
                   <div class="setting-desc">Choose the geometry of service icons.</div>
@@ -593,7 +618,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row adv-only">
                 <div>
                   <div class="setting-title">Glass blur intensity</div>
                   <div class="setting-desc">Lower blur saves GPU on older laptops.</div>
@@ -679,6 +704,28 @@
                 </div>
                 <label class="switch">
                   <input id="set-custom-titlebar" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Detailed Sidebar (show service names)</div>
+                  <div class="setting-desc">Expand the vertical sidebar to display service names &amp; unread counts beside icons.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-expanded-sidebar" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Show Address Bar</div>
+                  <div class="setting-desc">Display a slim Back / Forward / URL bar above the active web app.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-address-bar" type="checkbox" />
                   <span class="slider"></span>
                 </label>
               </div>
@@ -796,6 +843,36 @@
           <input id="quick-input" class="quick-input" type="text" placeholder="Jump to a service or run a command…" autocomplete="off" />
         </div>
         <div id="quick-results" class="quick-results"></div>
+      </div>
+    </div>
+
+    <!-- Live RAM Stats Popover Modal -->
+    <div id="modal-ram" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ram-modal-title">
+      <div class="modal modal-medium" style="width:min(460px,92vw)">
+        <div class="modal-header">
+          <div>
+            <h2 id="ram-modal-title">Live Memory Monitor</h2>
+            <p id="ram-modal-sub" class="modal-subtitle">Real-time Trelli &amp; WebView2 footprint</p>
+          </div>
+          <button class="close-btn" data-close="modal-ram" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="ram-summary-grid">
+            <div class="ram-stat-card">
+              <div class="section-label">Total Private RAM</div>
+              <div id="ram-total-val" class="ram-big">-- MB</div>
+            </div>
+            <div class="ram-stat-card">
+              <div class="section-label">Rust Shell / Procs</div>
+              <div id="ram-shell-val" class="ram-big">-- MB</div>
+            </div>
+          </div>
+          <div id="ram-service-list" class="settings-service-list"></div>
+          <div class="modal-footer-split">
+            <button id="btn-ram-refresh" class="ghost-btn">Refresh</button>
+            <button class="primary-btn" data-close="modal-ram">Done</button>
+          </div>
+        </div>
       </div>
     </div>
 

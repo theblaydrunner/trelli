@@ -9,6 +9,7 @@ pub struct LayoutMetrics {
     pub sidebar_width: f64,
     pub horizontal_height: f64,
     pub titlebar_height: f64,
+    pub address_bar_height: f64,
     pub layout_mode: String,
 }
 
@@ -125,25 +126,26 @@ pub fn compute_bounds(
     layout: &LayoutMetrics,
 ) -> (LogicalPosition<f64>, LogicalSize<f64>) {
     let tb = layout.titlebar_height;
+    let ab = layout.address_bar_height;
     let sw = layout.sidebar_width;
     let hb = layout.horizontal_height;
 
     match layout.layout_mode.as_str() {
         "vertical-right" => (
-            LogicalPosition::new(0.0, tb),
-            LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb).max(1.0)),
+            LogicalPosition::new(0.0, tb + ab),
+            LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb - ab).max(1.0)),
         ),
-        "horizontal-top" => (
-            LogicalPosition::new(0.0, tb + hb),
-            LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb).max(1.0)),
+        "horizontal-top" | "floating-island" => (
+            LogicalPosition::new(0.0, tb + hb + ab),
+            LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb - ab).max(1.0)),
         ),
         "horizontal-bottom" => (
-            LogicalPosition::new(0.0, tb),
-            LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb).max(1.0)),
+            LogicalPosition::new(0.0, tb + ab),
+            LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb - ab).max(1.0)),
         ),
         _ => (
-            LogicalPosition::new(sw, tb),
-            LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb).max(1.0)),
+            LogicalPosition::new(sw, tb + ab),
+            LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb - ab).max(1.0)),
         ),
     }
 }
@@ -581,6 +583,17 @@ pub fn close_service_webview(app: &AppHandle, service_id: &str) {
     }
 }
 
+pub fn navigate_service_history(app: &AppHandle, service_id: &str, direction: &str) {
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        let js = if direction == "back" {
+            "history.back();"
+        } else {
+            "history.forward();"
+        };
+        let _ = wv.eval(js);
+    }
+}
+
 pub fn reload_service_webview(app: &AppHandle, service_id: &str) -> Result<(), String> {
     let label = service_label(service_id);
     if let Some(wv) = app.get_webview(&label) {
@@ -622,6 +635,7 @@ mod tests {
             sidebar_width: 64.0,
             horizontal_height: 60.0,
             titlebar_height: 36.0,
+            address_bar_height: 0.0,
             layout_mode: "vertical-left".into(),
         };
         let (p, s) = compute_bounds(1200.0, 800.0, &m);

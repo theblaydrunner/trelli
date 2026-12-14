@@ -27,7 +27,16 @@ export type LayoutMode =
   | "vertical-left"
   | "vertical-right"
   | "horizontal-top"
-  | "horizontal-bottom";
+  | "horizontal-bottom"
+  | "floating-island";
+
+export interface RamStats {
+  rootPrivateMb: number;
+  totalPrivateMb: number;
+  totalWorkingSetMb: number;
+  processCount: number;
+  level: "ok" | "warn" | "high";
+}
 export type ThemeId =
   | "liquid-glass"
   | "swiss-minimal"
@@ -47,6 +56,10 @@ export interface AppSettings {
   sidebarWidth: number;
   iconSize: number;
   miniMode: boolean;
+  expandedSidebar: boolean;
+  simpleSettings: boolean;
+  showAddressBar: boolean;
+  islandOffsetPct: number;
   layoutMode: LayoutMode;
   theme: ThemeId;
   uiMode: UiMode;

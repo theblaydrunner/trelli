@@ -1,6 +1,6 @@
 [package]
 name = "trelli"
-version = "0.9.3"
+version = "0.9.7"
 description = "Ultra-lightweight, 100% local desktop messenger & web-app hub for Windows"
 authors = ["Trelli Contributors"]
 edition = "2021"
@@ -24,7 +24,14 @@ uuid = { version = "1", features = ["v4"] }
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 winreg = "0.56"
-windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_SystemInformation",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
+] }
 
 [profile.release]
 panic = "abort"

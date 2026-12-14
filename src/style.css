@@ -2305,3 +2305,268 @@ kbd {
   display: grid;
   place-items: center;
 }
+
+/* ===== v0.9.7 Dynamic Island, Live RAM Stats Bubble, Expanded Sidebar, Address Bar & Simple Mode ===== */
+.titlebar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+}
+
+.header-right-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ram-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--glass-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ram-pill:hover {
+  background: var(--glass-surface-hover);
+  color: var(--text-primary);
+}
+
+.ram-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 7px #22c55e;
+}
+
+.ram-pill.ram-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.ram-pill.ram-warn .ram-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.ram-pill.ram-high {
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.ram-pill.ram-high .ram-dot {
+  background: #ef4444;
+  box-shadow: 0 0 9px #ef4444;
+}
+
+.ram-summary-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.ram-stat-card {
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background: var(--glass-panel);
+}
+
+.ram-big {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+
+/* Simple vs Advanced Settings */
+:root[data-simple-settings="true"] .adv-only {
+  display: none !important;
+}
+
+/* Expanded Detailed Sidebar (icon + service name) */
+:root[data-expanded-sidebar="true"][data-layout="vertical-left"] #sidebar,
+:root[data-expanded-sidebar="true"][data-layout="vertical-right"] #sidebar {
+  width: 196px;
+  min-width: 196px;
+  align-items: stretch;
+  padding: 10px 10px;
+}
+
+:root[data-expanded-sidebar="true"][data-layout="vertical-left"] .service-item,
+:root[data-expanded-sidebar="true"][data-layout="vertical-right"] .service-item {
+  width: 100%;
+  height: 38px;
+  aspect-ratio: auto;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  border-radius: 10px;
+}
+
+:root[data-expanded-sidebar="true"][data-layout="vertical-left"] .service-item svg,
+:root[data-expanded-sidebar="true"][data-layout="vertical-right"] .service-item svg {
+  width: 19px;
+  height: 19px;
+}
+
+:root[data-expanded-sidebar="true"][data-layout="vertical-left"] .service-pill-label,
+:root[data-expanded-sidebar="true"][data-layout="vertical-right"] .service-pill-label {
+  display: inline;
+  max-width: 126px;
+}
+
+:root[data-expanded-sidebar="true"][data-layout="vertical-left"] .sidebar-bottom,
+:root[data-expanded-sidebar="true"][data-layout="vertical-right"] .sidebar-bottom {
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+/* Toggleable Address Bar */
+.address-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 34px;
+  background: var(--glass-rail);
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  z-index: 15;
+}
+
+.addr-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--glass-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.addr-btn:hover {
+  background: var(--glass-surface-hover);
+}
+
+.addr-input {
+  flex: 1;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-family: Consolas, monospace;
+  outline: none;
+}
+
+/* Floating Dynamic Island / Notch Dock Mode */
+.layout-grid {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.lm-island {
+  flex-direction: column;
+  align-items: center;
+}
+
+.lm-island i {
+  width: 62%;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.island-grip {
+  display: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 0 4px;
+  cursor: grab;
+  user-select: none;
+}
+
+:root[data-layout="floating-island"] #workspace {
+  flex-direction: column;
+}
+
+:root[data-layout="floating-island"] #sidebar {
+  width: 100%;
+  min-width: 100%;
+  height: 52px;
+  min-height: 52px;
+  background: transparent;
+  backdrop-filter: none;
+  border: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 6px 14px;
+}
+
+:root[data-layout="floating-island"] .island-grip {
+  display: inline-flex;
+  align-items: center;
+}
+
+:root[data-layout="floating-island"] #sidebar::after {
+  display: none;
+}
+
+:root[data-layout="floating-island"] .service-list {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 78vw;
+  margin-left: var(--island-offset, auto);
+  margin-right: auto;
+  flex-direction: row;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--glass-rail);
+  backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--border-specular);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  gap: 8px;
+}
+
+:root[data-layout="floating-island"] .service-item {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  border-radius: 999px;
+}
+
+:root[data-layout="floating-island"] .sidebar-bottom {
+  flex-direction: row;
+  width: auto;
+  padding: 4px 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--glass-rail);
+  gap: 5px;
+}
+
+:root[data-layout="floating-island"] .glass-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+}

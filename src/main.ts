@@ -17,6 +17,7 @@ import type {
   GlassBlur,
   IconPack,
   LayoutMode,
+  RamStats,
   ServiceInstance,
   ThemeId,
   TileShape,
@@ -32,6 +33,10 @@ let state: AppStateSnapshot = {
     sidebarWidth: 64,
     iconSize: 42,
     miniMode: false,
+    expandedSidebar: false,
+    simpleSettings: false,
+    showAddressBar: false,
+    islandOffsetPct: 50,
     layoutMode: "vertical-left",
     theme: "liquid-glass",
     uiMode: "dark",
@@ -65,7 +70,7 @@ let state: AppStateSnapshot = {
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.9.3",
+  version: "0.9.7",
   blockedRequests: 0,
   unreadCounts: {},
   sleepingIds: [],
@@ -121,6 +126,18 @@ const setShowSplashEl = document.getElementById("set-show-splash") as HTMLInputE
 const sidebarResizerEl = document.getElementById("sidebar-resizer")!;
 const modalQuickEl = document.getElementById("modal-quick")!;
 const modalQuitEl = document.getElementById("modal-quit")!;
+const modalRamEl = document.getElementById("modal-ram")!;
+const btnRamStatsEl = document.getElementById("btn-ram-stats")!;
+const ramPillTextEl = document.getElementById("ram-pill-text")!;
+const ramTotalValEl = document.getElementById("ram-total-val")!;
+const ramShellValEl = document.getElementById("ram-shell-val")!;
+const ramServiceListEl = document.getElementById("ram-service-list")!;
+const addressBarEl = document.getElementById("address-bar")!;
+const addrUrlEl = document.getElementById("addr-url") as HTMLInputElement;
+const islandGripEl = document.getElementById("island-grip")!;
+const setSettingsModeEl = document.getElementById("set-settings-mode")!;
+const setExpandedSidebarEl = document.getElementById("set-expanded-sidebar") as HTMLInputElement;
+const setAddressBarEl = document.getElementById("set-address-bar") as HTMLInputElement;
 const quickInputEl = document.getElementById("quick-input") as HTMLInputElement;
 const quickResultsEl = document.getElementById("quick-results")!;
 
@@ -190,6 +207,7 @@ function anyOverlayOpen(): boolean {
     !modalSettingsEl.classList.contains("hidden") ||
     !modalQuickEl.classList.contains("hidden") ||
     !modalQuitEl.classList.contains("hidden") ||
+    !modalRamEl.classList.contains("hidden") ||
     !modalQuickStartEl.classList.contains("hidden") ||
     !contextMenuEl.classList.contains("hidden")
   );
@@ -201,6 +219,7 @@ async function closeAllOverlays() {
   modalSettingsEl.classList.add("hidden");
   modalQuickEl.classList.add("hidden");
   modalQuitEl.classList.add("hidden");
+  modalRamEl.classList.add("hidden");
   modalQuickStartEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   editingServiceId = null;
@@ -214,11 +233,16 @@ function applyChromeSettings() {
   document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
   document.documentElement.dataset.uiMode = state.settings.uiMode || "dark";
   document.documentElement.dataset.mini = state.settings.miniMode ? "true" : "false";
+  document.documentElement.dataset.expandedSidebar = state.settings.expandedSidebar ? "true" : "false";
+  document.documentElement.dataset.simpleSettings = state.settings.simpleSettings ? "true" : "false";
   document.documentElement.dataset.tileShape = state.settings.tileShape || "squircle";
   document.documentElement.dataset.glassBlur = state.settings.glassBlur || "full";
   document.documentElement.dataset.activeGlow = state.settings.showActiveGlow === false ? "false" : "true";
   document.documentElement.dataset.horizLabels = state.settings.showHorizontalLabels ? "true" : "false";
   document.documentElement.style.setProperty("--icon-gap", `${state.settings.iconGap || 9}px`);
+  const islandPct = state.settings.islandOffsetPct ?? 50;
+  document.documentElement.style.setProperty("--island-offset", `${Math.max(0, Math.min(72, islandPct * 0.72))}%`);
+  addressBarEl.classList.toggle("hidden", !state.settings.showAddressBar);
   if (!state.settings.miniMode) {
     document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
     document.documentElement.style.setProperty("--icon-size", `${state.settings.iconSize || 42}px`);
@@ -236,6 +260,7 @@ function applyChromeSettings() {
   }
 
   const active = state.services.find((s) => s.id === state.activeServiceId);
+  addrUrlEl.value = active?.url ?? "";
   if (active && state.settings.showTitlebarPill !== false) {
     titlebarActivePill.classList.remove("hidden");
     titlebarActiveDot.style.background = active.iconColor;
@@ -566,6 +591,11 @@ function renderSettingsModal() {
   setCustomTitlebarEl.checked = state.settings.customTitlebar;
   setShowSplashEl.checked = state.settings.showSplash !== false;
   setMiniModeEl.checked = state.settings.miniMode;
+  setExpandedSidebarEl.checked = Boolean(state.settings.expandedSidebar);
+  setAddressBarEl.checked = Boolean(state.settings.showAddressBar);
+  setSettingsModeEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", (b.dataset.simple === "true") === Boolean(state.settings.simpleSettings));
+  });
   setUiModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === (state.settings.uiMode || "dark"));
   });
@@ -926,10 +956,102 @@ document.querySelectorAll("[data-close]").forEach((btn) => {
   btn.addEventListener("click", () => void closeAllOverlays());
 });
 
-[modalAddEl, modalServiceEl, modalSettingsEl, modalQuickEl, modalQuitEl].forEach((backdrop) => {
+[modalAddEl, modalServiceEl, modalSettingsEl, modalQuickEl, modalQuitEl, modalRamEl, modalQuickStartEl].forEach((backdrop) => {
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) void closeAllOverlays();
   });
+});
+
+// Live RAM Stats Bubble & Popover
+async function refreshRamStats() {
+  try {
+    const stats = await invoke<RamStats>("get_ram_stats");
+    ramPillTextEl.textContent = `${Math.round(stats.totalPrivateMb)} MB`;
+    btnRamStatsEl.classList.remove("ram-ok", "ram-warn", "ram-high");
+    btnRamStatsEl.classList.add(`ram-${stats.level}`);
+    ramTotalValEl.textContent = `${stats.totalPrivateMb.toFixed(0)} MiB`;
+    ramShellValEl.textContent = `${stats.rootPrivateMb.toFixed(1)} MiB · ${stats.processCount} procs`;
+
+    ramServiceListEl.innerHTML = "";
+    for (const svc of state.services) {
+      const sleeping = state.sleepingIds.includes(svc.id);
+      const row = document.createElement("div");
+      row.className = "settings-svc-row";
+      row.innerHTML = `
+        <div class="settings-svc-left">
+          <div class="catalog-icon" style="--svc-color:${svc.iconColor}">
+            ${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}
+          </div>
+          <div>
+            <div class="catalog-name">${svc.name}</div>
+            <div class="settings-svc-url">${sleeping ? "🌙 Sleeping (0 MiB)" : "● Active WebView2"}</div>
+          </div>
+        </div>
+        <button class="ghost-btn">${sleeping ? "Wake" : "Sleep"}</button>
+      `;
+      row.querySelector("button")!.addEventListener("click", async () => {
+        if (sleeping) {
+          await switchService(svc.id);
+        } else {
+          await sleepService(svc.id);
+        }
+        await refreshRamStats();
+      });
+      ramServiceListEl.appendChild(row);
+    }
+  } catch {
+    // ignore transient stats read error
+  }
+}
+
+btnRamStatsEl.addEventListener("click", async () => {
+  await closeAllOverlays();
+  await refreshRamStats();
+  modalRamEl.classList.remove("hidden");
+  await setOverlayOpen(true);
+});
+
+document.getElementById("btn-ram-refresh")!.addEventListener("click", () => void refreshRamStats());
+
+// Address Bar controls
+document.getElementById("addr-back")!.addEventListener("click", () => void invoke("navigate_service", { direction: "back" }));
+document.getElementById("addr-fwd")!.addEventListener("click", () => void invoke("navigate_service", { direction: "forward" }));
+document.getElementById("addr-reload")!.addEventListener("click", () => void reloadService());
+document.getElementById("addr-copy")!.addEventListener("click", () => {
+  if (addrUrlEl.value) void navigator.clipboard.writeText(addrUrlEl.value);
+});
+
+// Simple / Advanced Settings, Expanded Sidebar & Address Bar toggles
+setSettingsModeEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    void saveSettingsPatch({ simpleSettings: btn.dataset.simple === "true" });
+  });
+});
+setExpandedSidebarEl.addEventListener("change", () => {
+  void saveSettingsPatch({
+    expandedSidebar: setExpandedSidebarEl.checked,
+    miniMode: setExpandedSidebarEl.checked ? false : state.settings.miniMode,
+  });
+});
+setAddressBarEl.addEventListener("change", () => {
+  void saveSettingsPatch({ showAddressBar: setAddressBarEl.checked });
+});
+
+// Drag Dynamic Island pill anywhere horizontally along the top edge
+islandGripEl.addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  let pct = state.settings.islandOffsetPct ?? 50;
+  const onMove = (ev: MouseEvent) => {
+    pct = Math.max(0, Math.min(100, Math.round((ev.clientX / window.innerWidth) * 100)));
+    document.documentElement.style.setProperty("--island-offset", `${Math.max(0, Math.min(72, pct * 0.72))}%`);
+  };
+  const onUp = () => {
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+    void saveSettingsPatch({ islandOffsetPct: pct });
+  };
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
 });
 
 document.getElementById("btn-confirm-quit-yes")!.addEventListener("click", () => {
@@ -1548,6 +1670,10 @@ async function init() {
       }
     }, 750);
   }
+
+  // Live RAM stats refresh every 15s (zero polling spam)
+  void refreshRamStats();
+  setInterval(() => void refreshRamStats(), 15000);
 
   // Listen for native WebView2 accelerator shortcuts from focused child services.
   await listen<string>("trelli://shortcut", (event) => {
