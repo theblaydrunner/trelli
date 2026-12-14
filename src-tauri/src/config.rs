@@ -90,6 +90,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub show_splash: bool,
     #[serde(default)]
+    pub splash_shown_once: bool,
+    #[serde(default)]
     pub quick_start_dismissed: bool,
     #[serde(default)]
     pub custom_accent: Option<String>,
@@ -227,6 +229,7 @@ impl Default for AppSettings {
             ui_font: default_ui_font(),
             ui_mode: default_ui_mode(),
             show_splash: true,
+            splash_shown_once: false,
             quick_start_dismissed: false,
             custom_accent: None,
             icon_pack: default_icon_pack(),
@@ -299,7 +302,7 @@ impl AppConfig {
 
     pub fn effective_horizontal_height(&self) -> f64 {
         if self.settings.layout_mode == "floating-island" {
-            return 52.0;
+            return 0.0;
         }
         let icon = if self.settings.mini_mode {
             28.0

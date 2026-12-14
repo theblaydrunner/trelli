@@ -3,8 +3,8 @@ use crate::config::{service_data_dir, LinkRule, ServiceInstance};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
+use tauri::webview::{NewWindowResponse, WebviewBuilder, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl};
 use url::Url;
 
 #[derive(Clone)]
@@ -185,9 +185,13 @@ pub fn compute_bounds(
             LogicalPosition::new(0.0, tb + ab),
             LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb - ab).max(1.0)),
         ),
-        "horizontal-top" | "floating-island" => (
+        "horizontal-top" => (
             LogicalPosition::new(0.0, tb + hb + ab),
             LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb - ab).max(1.0)),
+        ),
+        "floating-island" => (
+            LogicalPosition::new(0.0, tb + ab),
+            LogicalSize::new(logical_w.max(1.0), (logical_h - tb - ab).max(1.0)),
         ),
         "horizontal-bottom" => (
             LogicalPosition::new(0.0, tb + ab),
@@ -707,6 +711,98 @@ pub fn reload_service_webview(app: &AppHandle, service_id: &str) -> Result<(), S
     Ok(())
 }
 
+pub const ISLAND_WINDOW_LABEL: &str = "island";
+
+#[cfg(windows)]
+fn attach_island_owner(main_win: &tauri::Window, island_win: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_HWNDPARENT};
+    if let (Ok(main_hwnd), Ok(island_hwnd)) = (main_win.hwnd(), island_win.hwnd()) {
+        unsafe {
+            let _ = SetWindowLongPtrW(
+                HWND(island_hwnd.0),
+                GWLP_HWNDPARENT,
+                main_hwnd.0 as isize,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_island_owner(_main_win: &tauri::Window, _island_win: &tauri::WebviewWindow) {}
+
+/// Synchronizes the true transparent floating Dynamic Notch overlay window above full-bleed webpages.
+/// Closed immediately when not in `floating-island` mode so it uses 0 MB RAM in all other layouts.
+pub fn sync_island_window(
+    app: &AppHandle,
+    layout: &LayoutMetrics,
+    island_offset_pct: f64,
+    service_count: usize,
+    overlay_open: bool,
+) {
+    if layout.layout_mode != "floating-island" {
+        if let Some(island) = app.get_webview_window(ISLAND_WINDOW_LABEL) {
+            let _ = island.close();
+        }
+        return;
+    }
+
+    let Some(main_win) = app.get_window("main") else {
+        return;
+    };
+    let main_visible = main_win.is_visible().unwrap_or(false);
+    let main_minimized = main_win.is_minimized().unwrap_or(false);
+
+    let island = if let Some(existing) = app.get_webview_window(ISLAND_WINDOW_LABEL) {
+        existing
+    } else {
+        let Ok(created) = WebviewWindowBuilder::new(
+            app,
+            ISLAND_WINDOW_LABEL,
+            WebviewUrl::App("index.html?mode=island".into()),
+        )
+        .title("Trelli Notch")
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        else {
+            return;
+        };
+        attach_island_owner(&main_win, &created);
+        created
+    };
+
+    if !main_visible || main_minimized || overlay_open {
+        let _ = island.hide();
+        return;
+    }
+
+    let Ok(phys_pos) = main_win.inner_position() else {
+        return;
+    };
+    let Ok(phys_size) = main_win.inner_size() else {
+        return;
+    };
+    let scale = main_win.scale_factor().unwrap_or(1.0);
+    let logical_w = (phys_size.width as f64) / scale;
+
+    let island_w = ((service_count as f64) * 40.0 + 244.0).clamp(260.0, (logical_w - 24.0).max(260.0));
+    let island_h = 56.0;
+    let max_x_logical = (logical_w - island_w).max(0.0);
+    let offset_x_logical = max_x_logical * (island_offset_pct.clamp(0.0, 100.0) / 100.0);
+
+    let phys_x = phys_pos.x + (offset_x_logical * scale).round() as i32;
+    let phys_y = phys_pos.y + ((layout.titlebar_height + layout.address_bar_height + 6.0) * scale).round() as i32;
+
+    let _ = island.set_size(LogicalSize::new(island_w, island_h));
+    let _ = island.set_position(PhysicalPosition::new(phys_x, phys_y));
+    let _ = island.show();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,6 +852,10 @@ mod tests {
         m.layout_mode = "horizontal-bottom".into();
         let (p, s) = compute_bounds(1200.0, 800.0, &m);
         assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 704.0));
+
+        m.layout_mode = "floating-island".into();
+        let (p, s) = compute_bounds(1200.0, 800.0, &m);
+        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 764.0));
     }
 
     #[test]

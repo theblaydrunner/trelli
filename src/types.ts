@@ -73,6 +73,7 @@ export interface AppSettings {
   uiFont: UiFont;
   uiMode: UiMode;
   showSplash: boolean;
+  splashShownOnce: boolean;
   quickStartDismissed: boolean;
   customAccent?: string | null;
   iconPack: IconPack;

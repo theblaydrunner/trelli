@@ -190,16 +190,40 @@ pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
     }
 }
 
+fn schedule_memory_trim() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(1500));
+        stats::trim_process_tree_memory();
+    });
+}
+
+fn sync_island_from_state(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (layout, offset_pct, count, overlay_open) = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        (
+            inner.layout(),
+            inner.config.settings.island_offset_pct,
+            inner.config.services.len(),
+            inner.overlay_open,
+        )
+    };
+    webviews::sync_island_window(app, &layout, offset_pct, count, overlay_open);
+}
+
 fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_window("main") {
         let is_visible = win.is_visible().unwrap_or(false);
         let is_minimized = win.is_minimized().unwrap_or(false);
         if is_visible && !is_minimized {
             let _ = win.hide();
+            sync_island_from_state(app);
+            schedule_memory_trim();
         } else {
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();
+            sync_island_from_state(app);
         }
     }
 }
@@ -305,6 +329,8 @@ async fn add_service(
         &policies,
         open_ext,
     );
+    sync_island_from_state(&app);
+    refresh_tray_and_badges(&app);
 
     Ok(snapshot)
 }
@@ -392,6 +418,44 @@ async fn sleep_service(
         &policies,
         open_ext,
     );
+    schedule_memory_trim();
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn sleep_all_inactive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppStateSnapshot, String> {
+    let to_sleep: Vec<String> = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        inner
+            .config
+            .services
+            .iter()
+            .filter(|s| {
+                inner.config.active_service_id.as_deref() != Some(s.id.as_str())
+                    && !inner.sleeping_ids.contains(&s.id)
+            })
+            .map(|s| s.id.clone())
+            .collect()
+    };
+
+    for id in &to_sleep {
+        webviews::close_service_webview(&app, id);
+    }
+
+    let snapshot = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        for id in to_sleep {
+            inner.sleeping_ids.insert(id);
+        }
+        inner.snapshot(&app)
+    };
+
+    schedule_memory_trim();
+    refresh_tray_and_badges(&app);
     Ok(snapshot)
 }
 
@@ -558,6 +622,7 @@ async fn remove_service(
         &policies,
         open_ext,
     );
+    sync_island_from_state(&app);
     refresh_tray_and_badges(&app);
 
     Ok(snapshot)
@@ -632,6 +697,7 @@ async fn update_settings(
     }
     webviews::resize_all(&app, &services, &layout);
     webviews::apply_spellcheck_all(&app, &services, spellcheck);
+    sync_island_from_state(&app);
     refresh_tray_and_badges(&app);
 
     Ok(snapshot)
@@ -723,6 +789,7 @@ async fn set_overlay_open(
         &policies,
         open_ext,
     );
+    sync_island_from_state(&app);
     Ok(())
 }
 
@@ -812,6 +879,40 @@ fn open_external_url(url: String) -> Result<(), String> {
 #[tauri::command]
 fn get_ram_stats() -> stats::RamStats {
     stats::collect_ram_stats()
+}
+
+#[tauri::command]
+async fn pick_download_dir() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(stats::pick_folder_dialog)
+        .await
+        .map_err(|e| format!("Folder dialog failed: {e}"))
+}
+
+#[tauri::command]
+async fn set_island_offset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    offset_pct: f64,
+    persist: bool,
+) -> Result<(), String> {
+    let clamped = offset_pct.clamp(0.0, 100.0);
+    {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.config.settings.island_offset_pct = clamped;
+        if persist {
+            let _ = save_config(&app, &inner.config);
+        }
+    }
+    sync_island_from_state(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn island_action(app: AppHandle, action: String) {
+    if let Some(main_win) = app.get_window("main") {
+        let _ = main_win.set_focus();
+    }
+    let _ = app.emit("trelli://island-action", action);
 }
 
 #[tauri::command]
@@ -985,13 +1086,14 @@ pub fn run() {
 
                 let evt_handle = handle.clone();
                 main_win.on_window_event(move |event| match event {
-                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                         let state = evt_handle.state::<AppState>();
                         let (svcs, metrics) = {
                             let inner = state.inner.lock().expect("state lock poisoned");
                             (inner.config.services.clone(), inner.layout())
                         };
                         webviews::resize_all(&evt_handle, &svcs, &metrics);
+                        sync_island_from_state(&evt_handle);
                     }
                     WindowEvent::CloseRequested { api, .. } => {
                         let state = evt_handle.state::<AppState>();
@@ -1010,6 +1112,8 @@ pub fn run() {
                             if let Some(w) = evt_handle.get_window("main") {
                                 let _ = w.hide();
                             }
+                            sync_island_from_state(&evt_handle);
+                            schedule_memory_trim();
                         } else if confirm_quit {
                             api.prevent_close();
                             let _ = evt_handle.emit("trelli://confirm-quit", ());
@@ -1066,6 +1170,7 @@ pub fn run() {
                             inner.sleeping_ids.insert(id);
                         }
                     }
+                    schedule_memory_trim();
                     refresh_tray_and_badges(&reaper_handle);
                 }
             });
@@ -1077,6 +1182,7 @@ pub fn run() {
                 );
             }
 
+            sync_island_from_state(&handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1084,6 +1190,7 @@ pub fn run() {
             add_service,
             switch_service,
             sleep_service,
+            sleep_all_inactive,
             mark_service_read,
             update_service,
             set_service_zoom,
@@ -1099,6 +1206,9 @@ pub fn run() {
             open_data_folder,
             open_external_url,
             get_ram_stats,
+            pick_download_dir,
+            set_island_offset,
+            island_action,
             navigate_service,
             quit_app,
         ])

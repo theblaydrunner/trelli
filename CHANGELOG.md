@@ -2,6 +2,23 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.0.1] - 2026-12-15
+### Performance & RAM Optimization
+- **Unified Single WebView2 Engine:** Main shell and shared services now share one single WebView2 Browser + GPU + Network + Storage stack (`profiles/shared`) instead of spawning two separate Chromium environments — cutting ~180–220 MB RAM across both active and all-sleeping states with **100% session preservation**.
+- **Lean Chromium Startup Flags:** Strips unused Edge/WebView2 background services (`msWebOOUI`, `msPdfOOUI`, SmartScreen, Translate, MediaRouter, background networking, GPU shader disk cache).
+- **Active Working-Set Trimming:** Automatically trims unused physical pages (`K32EmptyWorkingSet`) across Trelli's process tree after sleeping services or minimizing to tray.
+
+### Added & Improved
+- **True Transparent Floating Dynamic Notch Overlay:** Upgraded *Notch Island* layout to a real transparent owned Win32 overlay window floating directly on top of the full-bleed webpage (`0px` wasted top strip), with smooth drag repositioning and 0 MB overhead when using other layouts.
+- **Native Windows Explorer Folder Picker:** Added a native **Browse…** button (`IFileOpenDialog` / `FOS_PICKFOLDERS`) for *Custom Download Directory*.
+- **Subdivided Settings & Clear Simple vs. Advanced Mode:** Grouped *General* and *Appearance* into elevated visual cards with section headers and dividers, tagged all power-user controls for *Simple Mode*, and added a clear *Simple Mode* indicator banner.
+- **Contextual Workspace Right-Click Menu:** Replaced theme/titlebar shortcuts with contextual rail actions (*Add a service…*, *Add/Remove divider*, *Manage groups & services…*, *Sleep all inactive services*, *Settings…*).
+- **Neon Splash Timing:** Extended the Neon Splash animation to ~1.15s and set it to play on first launch only (with a **Preview** button in *Settings → Appearance*).
+
+### Fixed
+- **Detailed Sidebar Bottom Icons Overflow:** Constrained bottom utility buttons to `31px` with `4px` gap so all 5 fit cleanly inside the `196px` expanded sidebar.
+- **Light Mode & Icon Pack Contrast Audit:** Fixed white-on-white active tiles, sleep moon badges, toggle switches, address bar, danger buttons, and *Glass / Neon Glow / Minimal Mono / Cyber OLED* contrast in Light Mode.
+
 ## [1.0.0] - 2026-12-15
 ### Added
 - **Custom Download Directory:** Native WebView2 `DownloadStarting` hook routing all service downloads directly to your chosen folder (*Settings → General*).

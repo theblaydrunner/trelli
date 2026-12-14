@@ -11,17 +11,13 @@ pub struct RamStats {
 }
 
 #[cfg(windows)]
-pub fn collect_ram_stats() -> RamStats {
+fn collect_tree_pids() -> (u32, std::collections::HashSet<u32>) {
     use std::collections::{HashMap, HashSet};
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::System::ProcessStatus::{
-        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
-    };
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     let root_pid = std::process::id();
     let mut children_map: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -47,7 +43,6 @@ pub fn collect_ram_stats() -> RamStats {
         }
     }
 
-    // BFS from root_pid to collect Trelli + all WebView2 child/grandchild processes
     let mut tree_pids: HashSet<u32> = HashSet::new();
     let mut queue = vec![root_pid];
     while let Some(pid) = queue.pop() {
@@ -58,6 +53,19 @@ pub fn collect_ram_stats() -> RamStats {
         }
     }
 
+    (root_pid, tree_pids)
+}
+
+#[cfg(windows)]
+pub fn collect_ram_stats() -> RamStats {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let (root_pid, tree_pids) = collect_tree_pids();
+
     let mut root_priv_bytes = 0u64;
     let mut total_priv_bytes = 0u64;
     let mut total_ws_bytes = 0u64;
@@ -67,13 +75,7 @@ pub fn collect_ram_stats() -> RamStats {
             if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
                 let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
                 let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-                if K32GetProcessMemoryInfo(
-                    handle,
-                    &mut pmc as *mut _ as *mut _,
-                    size,
-                )
-                .as_bool()
-                {
+                if K32GetProcessMemoryInfo(handle, &mut pmc as *mut _ as *mut _, size).as_bool() {
                     let priv_b = pmc.PrivateUsage as u64;
                     let ws_b = pmc.WorkingSetSize as u64;
                     total_priv_bytes = total_priv_bytes.saturating_add(priv_b);
@@ -89,9 +91,9 @@ pub fn collect_ram_stats() -> RamStats {
 
     let to_mb = |b: u64| ((b as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
     let total_private_mb = to_mb(total_priv_bytes);
-    let level = if total_private_mb >= 2000.0 {
+    let level = if total_private_mb >= 1800.0 {
         "high"
-    } else if total_private_mb >= 1200.0 {
+    } else if total_private_mb >= 1000.0 {
         "warn"
     } else {
         "ok"
@@ -105,6 +107,76 @@ pub fn collect_ram_stats() -> RamStats {
         process_count: tree_pids.len(),
         level,
     }
+}
+
+/// Ask Windows to trim unused working-set pages across Trelli and its WebView2 child tree.
+/// Called after sleeping services or minimizing to tray so physical RAM drops promptly.
+#[cfg(windows)]
+pub fn trim_process_tree_memory() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    let (_root_pid, tree_pids) = collect_tree_pids();
+    for pid in tree_pids {
+        unsafe {
+            if let Ok(handle) = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                false,
+                pid,
+            ) {
+                let _ = K32EmptyWorkingSet(handle);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn trim_process_tree_memory() {}
+
+/// Opens the native Windows Explorer folder picker (IFileOpenDialog + FOS_PICKFOLDERS).
+#[cfg(windows)]
+pub fn pick_folder_dialog() -> Option<String> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    };
+
+    unsafe {
+        let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let should_uninit = hr_init.is_ok();
+
+        let result = (|| -> Option<String> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+            let opts = dialog.GetOptions().ok()?;
+            dialog
+                .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+                .ok()?;
+            dialog.Show(None).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = pwstr.to_string().ok();
+            CoTaskMemFree(Some(pwstr.0 as *const _));
+            path
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pick_folder_dialog() -> Option<String> {
+    None
 }
 
 #[cfg(not(windows))]

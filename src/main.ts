@@ -44,6 +44,7 @@ let state: AppStateSnapshot = {
     uiFont: "theme-default",
     uiMode: "dark",
     showSplash: true,
+    splashShownOnce: false,
     quickStartDismissed: false,
     customAccent: null,
     iconPack: "glass",
@@ -719,8 +720,16 @@ function renderSettingsModal() {
   }
 }
 
-async function openSettingsModal() {
+async function openSettingsModal(tab?: string) {
   await closeAllOverlays();
+  if (tab) {
+    document.querySelectorAll<HTMLButtonElement>(".settings-tab").forEach((t) => {
+      t.classList.toggle("active", t.dataset.tab === tab);
+    });
+    document.querySelectorAll<HTMLElement>(".settings-pane").forEach((p) => {
+      p.classList.toggle("active", p.dataset.pane === tab);
+    });
+  }
   // Refresh latest blocked-requests count from Rust
   state = await invoke<AppStateSnapshot>("get_state");
   renderSettingsModal();
@@ -834,40 +843,63 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
 }
 
 async function openWorkspaceContextMenu(x: number, y: number) {
-  const packs: IconPack[] = ["brand-hq", "glass", "oled-neon", "vivid", "mono"];
-  const labels: Record<IconPack, string> = {
-    "brand-hq": "OG Brand HQ",
-    glass: "Glass Prism",
-    "oled-neon": "Neon Glow",
-    vivid: "Solid Vivid",
-    mono: "Minimal Mono",
-  };
-  const current = state.settings.iconPack || "glass";
-  const nextPack = packs[(packs.indexOf(current) + 1) % packs.length];
-
-  await showContextMenu(
-    [
-      { label: "Add a service…", onClick: () => openAddModal() },
-      {
-        label: `Switch icon pack → ${labels[nextPack]}`,
-        onClick: async () => {
-          await saveSettingsPatch({ iconPack: nextPack });
-          await closeAllOverlays();
-        },
-      },
-      {
-        label: state.settings.customTitlebar ? "Use native Windows titlebar" : "Use glass titlebar",
-        onClick: async () => {
-          await saveSettingsPatch({ customTitlebar: !state.settings.customTitlebar });
-          await closeAllOverlays();
-        },
-      },
-      { sep: true },
-      { label: "Settings…", onClick: () => openSettingsModal() },
-    ],
-    x,
-    y
+  const activeSvc = state.services.find((s) => s.id === state.activeServiceId);
+  const hasInactiveAwake = state.services.some(
+    (s) => s.id !== state.activeServiceId && !state.sleepingIds.includes(s.id)
   );
+
+  const entries: MenuEntry[] = [
+    { label: "Add a service…", onClick: () => openAddModal() },
+  ];
+
+  if (activeSvc) {
+    entries.push({
+      label: activeSvc.dividerAfter
+        ? `Remove divider after ${activeSvc.name}`
+        : `Add divider after ${activeSvc.name}`,
+      onClick: async () => {
+        state = await invoke<AppStateSnapshot>("update_service", {
+          payload: {
+            id: activeSvc.id,
+            name: activeSvc.name,
+            iconColor: activeSvc.iconColor,
+            emojiTag: activeSvc.emojiTag ?? null,
+            zoomFactor: activeSvc.zoomFactor,
+            darkMode: activeSvc.darkMode,
+            muted: activeSvc.muted,
+            muteDuringQuietHours: activeSvc.muteDuringQuietHours,
+            autoSleepMinutes: activeSvc.autoSleepMinutes ?? 0,
+            group: activeSvc.group ?? null,
+            dividerAfter: !activeSvc.dividerAfter,
+          },
+        });
+        await closeAllOverlays();
+        renderSidebar();
+      },
+    });
+  }
+
+  entries.push({
+    label: "Manage groups & services…",
+    onClick: () => openSettingsModal("services"),
+  });
+
+  if (hasInactiveAwake) {
+    entries.push({
+      label: "Sleep all inactive services (save RAM)",
+      onClick: async () => {
+        state = await invoke<AppStateSnapshot>("sleep_all_inactive");
+        await closeAllOverlays();
+        renderSidebar();
+        void refreshRamStats();
+      },
+    });
+  }
+
+  entries.push({ sep: true });
+  entries.push({ label: "Settings…", onClick: () => openSettingsModal() });
+
+  await showContextMenu(entries, x, y);
 }
 
 async function openTitlebarContextMenu(x: number, y: number) {
@@ -1093,6 +1125,17 @@ setSpellcheckEl.addEventListener("change", () => {
 setUiFontEl.addEventListener("change", () => {
   void saveSettingsPatch({ uiFont: setUiFontEl.value as UiFont });
 });
+document.getElementById("btn-browse-dl-dir")!.addEventListener("click", async () => {
+  try {
+    const picked = await invoke<string | null>("pick_download_dir");
+    if (picked) {
+      setDownloadDirEl.value = picked;
+      await saveSettingsPatch({ downloadDir: picked });
+    }
+  } catch (err) {
+    alert(`Could not open folder picker: ${String(err)}`);
+  }
+});
 document.getElementById("btn-save-dl-dir")!.addEventListener("click", () => {
   const dir = setDownloadDirEl.value.trim();
   void saveSettingsPatch({ downloadDir: dir || null });
@@ -1100,6 +1143,9 @@ document.getElementById("btn-save-dl-dir")!.addEventListener("click", () => {
 document.getElementById("btn-clear-dl-dir")!.addEventListener("click", () => {
   setDownloadDirEl.value = "";
   void saveSettingsPatch({ downloadDir: null });
+});
+document.getElementById("btn-preview-splash")!.addEventListener("click", () => {
+  playSplashOnce();
 });
 document.getElementById("btn-add-rule")!.addEventListener("click", () => {
   const pattern = rulePatternEl.value.trim();
@@ -1727,14 +1773,124 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+function playSplashOnce() {
+  splashScreenEl.classList.add("hidden");
+  // Force reflow so the CSS animation restarts cleanly on manual preview
+  void splashScreenEl.offsetWidth;
+  splashScreenEl.classList.remove("hidden");
+  setTimeout(() => splashScreenEl.classList.add("hidden"), 1180);
+}
+
+async function initIslandOverlayMode() {
+  document.documentElement.dataset.windowMode = "island";
+  const islandRoot = document.getElementById("island-root")!;
+  const islandList = document.getElementById("island-service-list")!;
+  const islandGrip = document.getElementById("island-win-grip")!;
+  const btnDnd = document.getElementById("island-btn-dnd")!;
+  islandRoot.classList.remove("hidden");
+
+  const renderIsland = () => {
+    applyChromeSettings();
+    btnDnd.classList.toggle("dnd-active", state.settings.globalMute || isPausedNow());
+    islandList.innerHTML = "";
+    state.services.forEach((svc, idx) => {
+      const btn = document.createElement("button");
+      const isSleeping = state.sleepingIds.includes(svc.id);
+      const isActive = svc.id === state.activeServiceId && !isSleeping;
+      btn.className = `service-item${isActive ? " active" : ""}${isSleeping ? " sleeping" : ""}`;
+      btn.style.setProperty("--svc-color", svc.iconColor);
+      btn.title = `${svc.name}${isSleeping ? " (Sleeping — click to wake)" : " (Middle-click to sleep)"}`;
+
+      const unread = state.unreadCounts[svc.id] || 0;
+      const badgeHtml =
+        unread > 0
+          ? `<span class="unread-badge${svc.muted ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
+          : "";
+      const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
+      btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${badgeHtml}${sleepHtml}`;
+
+      btn.addEventListener("click", () => {
+        void invoke("switch_service", { id: svc.id });
+      });
+      btn.addEventListener("auxclick", (ev) => {
+        if (ev.button === 1) {
+          ev.preventDefault();
+          void invoke("sleep_service", { id: svc.id });
+        }
+      });
+      islandList.appendChild(btn);
+
+      const next = state.services[idx + 1];
+      if (next && (svc.dividerAfter || (svc.group && next.group && svc.group !== next.group))) {
+        const sep = document.createElement("div");
+        sep.className = "island-sep";
+        islandList.appendChild(sep);
+      }
+    });
+  };
+
+  // Smooth horizontal drag of the transparent Dynamic Notch across the top of the webpage
+  islandGrip.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    const startScreenX = e.screenX;
+    const startPct = state.settings.islandOffsetPct ?? 50;
+    let currentPct = startPct;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.screenX - startScreenX;
+      // Scale drag sensitivity gently across typical desktop window widths (~1000px travel)
+      currentPct = Math.max(0, Math.min(100, Math.round(startPct + (dx / 9.5))));
+      void invoke("set_island_offset", { offsetPct: currentPct, persist: false });
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      state.settings.islandOffsetPct = currentPct;
+      void invoke("set_island_offset", { offsetPct: currentPct, persist: true });
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+
+  document.getElementById("island-btn-add")!.addEventListener("click", () => {
+    void invoke("island_action", { action: "add" });
+  });
+  document.getElementById("island-btn-reload")!.addEventListener("click", () => {
+    void invoke("reload_service", { id: null });
+  });
+  document.getElementById("island-btn-mode")!.addEventListener("click", () => {
+    void invoke("island_action", { action: "toggle-mode" });
+  });
+  btnDnd.addEventListener("click", () => {
+    void invoke("island_action", { action: "toggle-dnd" });
+  });
+  document.getElementById("island-btn-settings")!.addEventListener("click", () => {
+    void invoke("island_action", { action: "settings" });
+  });
+
+  state = await invoke<AppStateSnapshot>("get_state");
+  renderIsland();
+
+  await listen<AppStateSnapshot>("trelli://state-sync", (event) => {
+    state = event.payload;
+    renderIsland();
+  });
+}
+
 async function init() {
+  if (new URLSearchParams(window.location.search).get("mode") === "island") {
+    await initIslandOverlayMode();
+    return;
+  }
+
   renderQuickPicks();
   state = await invoke<AppStateSnapshot>("get_state");
   renderSidebar();
 
-  if (state.settings.showSplash !== false) {
-    splashScreenEl.classList.remove("hidden");
-    setTimeout(() => splashScreenEl.classList.add("hidden"), 700);
+  // Play Neon Splash for ~1.15s on first launch only (can be replayed anytime via Preview in Appearance)
+  if (state.settings.showSplash !== false && !state.settings.splashShownOnce) {
+    playSplashOnce();
+    void saveSettingsPatch({ splashShownOnce: true });
   }
 
   if (!state.settings.quickStartDismissed) {
@@ -1743,12 +1899,27 @@ async function init() {
         modalQuickStartEl.classList.remove("hidden");
         await setOverlayOpen(true);
       }
-    }, 750);
+    }, 1250);
   }
 
   // Live RAM stats refresh every 15s (zero polling spam)
   void refreshRamStats();
   setInterval(() => void refreshRamStats(), 15000);
+
+  // Listen for actions dispatched from the transparent Dynamic Notch overlay window.
+  await listen<string>("trelli://island-action", (event) => {
+    const act = event.payload;
+    if (act === "add") {
+      void openAddModal();
+    } else if (act === "settings") {
+      void openSettingsModal();
+    } else if (act === "toggle-mode") {
+      const nextMode: UiMode = state.settings.uiMode === "light" ? "dark" : "light";
+      void saveSettingsPatch({ uiMode: nextMode });
+    } else if (act === "toggle-dnd") {
+      void saveSettingsPatch({ globalMute: !state.settings.globalMute });
+    }
+  });
 
   // Listen for native WebView2 accelerator shortcuts from focused child services.
   await listen<string>("trelli://shortcut", (event) => {

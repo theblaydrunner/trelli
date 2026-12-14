@@ -7,7 +7,23 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <!-- Quick Animated Neon Splash Screen (650ms, toggleable in Appearance) -->
+    <!-- Transparent Floating Dynamic Notch Overlay (only rendered in ?mode=island window) -->
+    <div id="island-root" class="island-root hidden" aria-label="Dynamic Notch Dock">
+      <div class="island-pill">
+        <div id="island-win-grip" class="island-win-grip" title="Drag Dynamic Notch left or right">⋮⋮</div>
+        <nav id="island-service-list" class="island-service-list"></nav>
+        <div class="island-sep"></div>
+        <div class="island-actions">
+          <button id="island-btn-add" class="island-util-btn" title="Add a service (Ctrl+N)">+</button>
+          <button id="island-btn-reload" class="island-util-btn" title="Reload active service">↻</button>
+          <button id="island-btn-mode" class="island-util-btn" title="Switch Light / Dark UI">◐</button>
+          <button id="island-btn-dnd" class="island-util-btn" title="Toggle Do Not Disturb">🔔</button>
+          <button id="island-btn-settings" class="island-util-btn" title="Settings (Ctrl+,)">⚙</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Animated Neon Splash Screen (1.15s, first launch or preview) -->
     <div id="splash-screen" class="splash-screen hidden" aria-hidden="true">
       <div class="splash-core">
         <div class="splash-mark">
@@ -311,201 +327,221 @@
             <!-- General (First Tab) -->
             <div class="settings-pane active" data-pane="general">
               <h3>General</h3>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Launch Trelli with Windows</div>
-                  <div class="setting-desc">Automatically start Trelli when you sign in to Windows.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-launch-startup" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
+              <div class="simple-mode-banner">
+                <span>Simple Mode — showing essential settings. Switch to <strong>Advanced</strong> above for full power controls.</span>
               </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Start minimized to tray</div>
-                  <div class="setting-desc">Launch quietly in the background system tray on startup.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-start-minimized" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
+              <div class="settings-group">
+                <div class="settings-group-header">Startup &amp; Window</div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Allow Microphone, Camera &amp; Call Notifications</div>
-                  <div class="setting-desc">Automatically allow mic/camera &amp; incoming call notifications for WhatsApp, Messenger, Discord &amp; Teams calls.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-allow-media" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Always on Top</div>
-                  <div class="setting-desc">Keep Trelli floating above other Windows apps.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-always-on-top" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Flash taskbar on new message</div>
-                  <div class="setting-desc">Highlight Trelli in the Windows taskbar when an unmuted message arrives while unfocused.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-flash-taskbar" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Confirm dialog on quit</div>
-                  <div class="setting-desc">Ask before fully exiting Trelli from the system tray or window close.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-confirm-quit" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Close button minimizes to system tray</div>
-                  <div class="setting-desc">Clicking <code>X</code> hides Trelli to the tray so chats stay connected. Use tray menu → Quit to exit.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-minimize-tray" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">
-                    Do Not Disturb (Mute All)
-                    <span id="pause-status-pill" class="stat-pill hidden">Paused</span>
-                  </div>
-                  <div class="setting-desc">Silence all tray &amp; taskbar unread alerts, or pause for 1 hour.</div>
-                </div>
-                <div class="dnd-controls">
-                  <button type="button" id="btn-test-badge" class="ghost-btn" title="Simulate 3 unread messages for 6 seconds">Test Badge</button>
-                  <button type="button" id="btn-pause-1h" class="ghost-btn">Pause 1h</button>
-                  <label class="switch">
-                    <input id="set-global-mute" type="checkbox" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-              </div>
-
-              <div class="setting-block">
-                <div class="slider-header">
+                <div class="setting-row">
                   <div>
-                    <div class="setting-title">Quiet Hours</div>
-                    <div class="setting-desc">Automatically mute apps marked "Mute during Quiet Hours" (e.g. evening work silence).</div>
+                    <div class="setting-title">Launch Trelli with Windows</div>
+                    <div class="setting-desc">Automatically start Trelli when you sign in to Windows.</div>
                   </div>
                   <label class="switch">
-                    <input id="set-quiet-enabled" type="checkbox" />
+                    <input id="set-launch-startup" type="checkbox" />
                     <span class="slider"></span>
                   </label>
                 </div>
-                <div class="quiet-time-row">
-                  <label><span>From</span><input id="set-quiet-start" class="time-input" type="time" value="19:00" /></label>
-                  <label><span>Until</span><input id="set-quiet-end" class="time-input" type="time" value="08:00" /></label>
-                </div>
-              </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">
-                    Built-in Ad &amp; Tracker Blocker
-                    <span id="adblock-counter" class="stat-pill">0 blocked</span>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Start minimized to tray</div>
+                    <div class="setting-desc">Launch quietly in the background system tray on startup.</div>
                   </div>
-                  <div class="setting-desc">Blocks ads &amp; trackers natively at the WebView2 network layer using uBlock / EasyList rules (zero extension RAM overhead).</div>
+                  <label class="switch">
+                    <input id="set-start-minimized" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
-                <label class="switch">
-                  <input id="set-adblock" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Close button minimizes to system tray</div>
+                    <div class="setting-desc">Clicking <code>X</code> hides Trelli to the tray so chats stay connected. Use tray menu → Quit to exit.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-minimize-tray" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Always on Top</div>
+                    <div class="setting-desc">Keep Trelli floating above other Windows apps.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-always-on-top" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Confirm dialog on quit</div>
+                    <div class="setting-desc">Ask before fully exiting Trelli from the system tray or window close.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-confirm-quit" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
               </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Open external links in default browser</div>
-                  <div class="setting-desc">Routes external links to your Windows browser while keeping OAuth logins inside the app.</div>
+              <div class="settings-group">
+                <div class="settings-group-header">Notifications &amp; Calls</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Allow Microphone, Camera &amp; Call Notifications</div>
+                    <div class="setting-desc">Automatically allow mic/camera &amp; incoming call notifications for WhatsApp, Messenger, Discord &amp; Teams calls.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-allow-media" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
-                <label class="switch">
-                  <input id="set-open-external" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">
+                      Do Not Disturb (Mute All)
+                      <span id="pause-status-pill" class="stat-pill hidden">Paused</span>
+                    </div>
+                    <div class="setting-desc">Silence all tray &amp; taskbar unread alerts, or pause for 1 hour.</div>
+                  </div>
+                  <div class="dnd-controls">
+                    <button type="button" id="btn-test-badge" class="ghost-btn adv-only" title="Simulate 3 unread messages for 6 seconds">Test Badge</button>
+                    <button type="button" id="btn-pause-1h" class="ghost-btn">Pause 1h</button>
+                    <label class="switch">
+                      <input id="set-global-mute" type="checkbox" />
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Flash taskbar on new message</div>
+                    <div class="setting-desc">Highlight Trelli in the Windows taskbar when an unmuted message arrives while unfocused.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-flash-taskbar" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-block adv-only">
+                  <div class="slider-header">
+                    <div>
+                      <div class="setting-title">Quiet Hours</div>
+                      <div class="setting-desc">Automatically mute apps marked "Mute during Quiet Hours" (e.g. evening work silence).</div>
+                    </div>
+                    <label class="switch">
+                      <input id="set-quiet-enabled" type="checkbox" />
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                  <div class="quiet-time-row">
+                    <label><span>From</span><input id="set-quiet-start" class="time-input" type="time" value="19:00" /></label>
+                    <label><span>Until</span><input id="set-quiet-end" class="time-input" type="time" value="08:00" /></label>
+                  </div>
+                </div>
               </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Spell Checker</div>
-                  <div class="setting-desc">Enable built-in spell checking inside text boxes across your web apps.</div>
+              <div class="settings-group">
+                <div class="settings-group-header">Privacy &amp; Web Experience</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">
+                      Built-in Ad &amp; Tracker Blocker
+                      <span id="adblock-counter" class="stat-pill">0 blocked</span>
+                    </div>
+                    <div class="setting-desc">Blocks ads &amp; trackers natively at the WebView2 network layer using uBlock / EasyList rules (zero extension RAM overhead).</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-adblock" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
-                <label class="switch">
-                  <input id="set-spellcheck" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Open external links in default browser</div>
+                    <div class="setting-desc">Routes external links to your Windows browser while keeping OAuth logins inside the app.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-open-external" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Spell Checker</div>
+                    <div class="setting-desc">Enable built-in spell checking inside text boxes across your web apps.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-spellcheck" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Show keyboard shortcut hints</div>
+                    <div class="setting-desc">Include <code>Ctrl+1..9</code> hints in sidebar tooltips.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-shortcut-hints" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Confirm before removing a service</div>
+                    <div class="setting-desc">Prompt before deleting a service and its isolated local profile folder.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-confirm-remove" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
               </div>
 
-              <div class="setting-block">
-                <div class="setting-title">Custom Download Directory</div>
-                <div class="setting-desc">Route all downloaded files to a specific folder (leave empty for Windows Downloads).</div>
-                <div class="form-row-dl">
-                  <input id="set-download-dir" class="text-input" type="text" placeholder="e.g. C:\Users\You\Downloads\Trelli" />
-                  <button type="button" id="btn-save-dl-dir" class="ghost-btn">Save</button>
-                  <button type="button" id="btn-clear-dl-dir" class="ghost-btn">Default</button>
-                </div>
-              </div>
+              <div class="settings-group">
+                <div class="settings-group-header">Downloads &amp; Link Routing</div>
 
-              <div class="setting-block adv-only">
-                <div class="setting-title">Custom Link Routing Rules</div>
-                <div class="setting-desc">Choose which browser or app opens specific domains (e.g. <code>zoom.us</code> → <code>chrome.exe</code>, or <code>docs.google.com</code> → In-App).</div>
-                <div class="rule-form">
-                  <input id="rule-pattern" class="text-input" type="text" placeholder="Domain (e.g. zoom.us)" />
-                  <select id="rule-action" class="select-input">
-                    <option value="default-browser">Default Browser</option>
-                    <option value="custom-app">Custom App / Browser</option>
-                    <option value="in-app">Keep In-App</option>
-                  </select>
-                  <input id="rule-app" class="text-input" type="text" placeholder="App (e.g. firefox.exe)" />
-                  <button type="button" id="btn-add-rule" class="primary-btn">Add</button>
+                <div class="setting-block">
+                  <div class="setting-title">Custom Download Directory</div>
+                  <div class="setting-desc">Route all downloaded files to a specific folder (leave empty for Windows Downloads).</div>
+                  <div class="form-row-dl">
+                    <input id="set-download-dir" class="text-input" type="text" placeholder="Default Windows Downloads folder" />
+                    <button type="button" id="btn-browse-dl-dir" class="primary-btn">Browse…</button>
+                    <button type="button" id="btn-save-dl-dir" class="ghost-btn">Save</button>
+                    <button type="button" id="btn-clear-dl-dir" class="ghost-btn">Default</button>
+                  </div>
                 </div>
-                <div id="link-rules-list" class="settings-service-list"></div>
-              </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Show keyboard shortcut hints</div>
-                  <div class="setting-desc">Include <code>Ctrl+1..9</code> hints in sidebar tooltips.</div>
+                <div class="setting-block adv-only">
+                  <div class="setting-title">Custom Link Routing Rules</div>
+                  <div class="setting-desc">Choose which browser or app opens specific domains (e.g. <code>zoom.us</code> → <code>chrome.exe</code>, or <code>docs.google.com</code> → In-App).</div>
+                  <div class="rule-form">
+                    <input id="rule-pattern" class="text-input" type="text" placeholder="Domain (e.g. zoom.us)" />
+                    <select id="rule-action" class="select-input">
+                      <option value="default-browser">Default Browser</option>
+                      <option value="custom-app">Custom App / Browser</option>
+                      <option value="in-app">Keep In-App</option>
+                    </select>
+                    <input id="rule-app" class="text-input" type="text" placeholder="App (e.g. firefox.exe)" />
+                    <button type="button" id="btn-add-rule" class="primary-btn">Add</button>
+                  </div>
+                  <div id="link-rules-list" class="settings-service-list"></div>
                 </div>
-                <label class="switch">
-                  <input id="set-shortcut-hints" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Confirm before removing a service</div>
-                  <div class="setting-desc">Prompt before deleting a service and its isolated local profile folder.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-confirm-remove" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
               </div>
 
             </div>
@@ -513,306 +549,328 @@
             <!-- Appearance (Layout, Theme, Accent, Icon Pack, Sliders, Dark Mode, Chrome) -->
             <div class="settings-pane" data-pane="appearance">
               <h3>Appearance</h3>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Interface Mode</div>
-                  <div class="setting-desc">Quickly switch Trelli's own shell between Dark and Light mode.</div>
-                </div>
-                <div class="segmented" id="set-ui-mode">
-                  <button type="button" data-mode="dark">Dark</button>
-                  <button type="button" data-mode="light">Light</button>
-                </div>
+              <div class="simple-mode-banner">
+                <span>Simple Mode — showing core theme &amp; layout options. Switch to <strong>Advanced</strong> above for fonts, blur, spacing &amp; chrome tuning.</span>
               </div>
 
-              <div class="setting-block">
-                <div class="setting-title">Workspace Layout</div>
-                <div class="setting-desc">Move your service bar anywhere — repositions all webviews instantly.</div>
-                <div class="layout-grid" id="set-layout-mode">
-                  <button type="button" class="layout-card" data-layout="vertical-left">
-                    <span class="layout-mini lm-left"><i></i><b></b></span>
-                    <span>Left Rail</span>
-                  </button>
-                  <button type="button" class="layout-card" data-layout="vertical-right">
-                    <span class="layout-mini lm-right"><b></b><i></i></span>
-                    <span>Right Rail</span>
-                  </button>
-                  <button type="button" class="layout-card" data-layout="horizontal-top">
-                    <span class="layout-mini lm-top"><i></i><b></b></span>
-                    <span>Top Bar</span>
-                  </button>
-                  <button type="button" class="layout-card" data-layout="horizontal-bottom">
-                    <span class="layout-mini lm-bottom"><b></b><i></i></span>
-                    <span>Bottom Dock</span>
-                  </button>
-                  <button type="button" class="layout-card" data-layout="floating-island">
-                    <span class="layout-mini lm-island"><i></i><b></b></span>
-                    <span>Notch Island</span>
-                  </button>
-                </div>
-              </div>
+              <div class="settings-group">
+                <div class="settings-group-header">Theme &amp; Typography</div>
 
-              <div class="setting-block">
-                <div class="setting-title">Design System Theme</div>
-                <div class="setting-desc">5 distinct styles (alternate fonts, borders &amp; surfaces) + classic palettes.</div>
-                <div class="theme-grid" id="set-theme">
-                  <button type="button" class="theme-card" data-theme="liquid-glass">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#0f172a,#38bdf8)"></span>
-                    <span>Liquid Glass</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="swiss-minimal">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#18181b,#fafafa)"></span>
-                    <span>Swiss Minimal</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="neo-brutalist">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#111111,#facc15)"></span>
-                    <span>Neo-Brutalist</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="soft-clay">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#1f2233,#fb7185)"></span>
-                    <span>Soft Clay</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="cyber-oled">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#000000,#22d3ee)"></span>
-                    <span>Cyber OLED</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="ocean">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#07111e,#0ea5e9)"></span>
-                    <span>Ocean</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="forest">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#07140f,#34d399)"></span>
-                    <span>Forest</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="sakura">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#fdf2f6,#ec4899)"></span>
-                    <span>Sakura</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="setting-row adv-only">
-                <div>
-                  <div class="setting-title">UI Font Family</div>
-                  <div class="setting-desc">Override Trelli's interface font independently of your theme.</div>
-                </div>
-                <select id="set-ui-font" class="select-input">
-                  <option value="theme-default">Theme Default</option>
-                  <option value="system">Windows System (Segoe UI)</option>
-                  <option value="geometric">Geometric (Bahnschrift)</option>
-                  <option value="rounded">Friendly Rounded</option>
-                  <option value="mono">Monospace (Cascadia / Consolas)</option>
-                  <option value="editorial">Editorial Serif (Georgia)</option>
-                </select>
-              </div>
-
-              <div class="setting-block">
-                <div class="setting-title">Custom Accent Color</div>
-                <div class="setting-desc">Override the active theme's highlight color, or reset to theme default.</div>
-                <div class="accent-row" id="set-custom-accent"></div>
-              </div>
-
-              <div class="setting-block">
-                <div class="setting-title">Icon Pack</div>
-                <div class="setting-desc">Applies live to all 31 services across the rail and catalog.</div>
-                <div class="icon-pack-grid" id="set-icon-pack">
-                  <button type="button" class="pack-card" data-pack="brand-hq">
-                    <span class="pack-preview pack-prev-hq">HQ</span>
-                    <span class="pack-name">OG Brand HQ</span>
-                    <span class="pack-sub">Transparent brand</span>
-                  </button>
-                  <button type="button" class="pack-card" data-pack="glass">
-                    <span class="pack-preview pack-prev-glass">WA</span>
-                    <span class="pack-name">Glass Prism</span>
-                    <span class="pack-sub">Frosted translucent</span>
-                  </button>
-                  <button type="button" class="pack-card" data-pack="oled-neon">
-                    <span class="pack-preview pack-prev-neon">WA</span>
-                    <span class="pack-name">Neon Glow</span>
-                    <span class="pack-sub">Transparent + glow</span>
-                  </button>
-                  <button type="button" class="pack-card" data-pack="vivid">
-                    <span class="pack-preview pack-prev-vivid">WA</span>
-                    <span class="pack-name">Solid Vivid</span>
-                    <span class="pack-sub">High-contrast fill</span>
-                  </button>
-                  <button type="button" class="pack-card" data-pack="mono">
-                    <span class="pack-preview pack-prev-mono">WA</span>
-                    <span class="pack-name">Minimal Mono</span>
-                    <span class="pack-sub">Stealth monochrome</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="setting-row adv-only">
-                <div>
-                  <div class="setting-title">Tile shape</div>
-                  <div class="setting-desc">Choose the geometry of service icons.</div>
-                </div>
-                <div class="segmented" id="set-tile-shape">
-                  <button type="button" data-shape="squircle">Squircle</button>
-                  <button type="button" data-shape="rounded">Rounded</button>
-                  <button type="button" data-shape="circle">Circle</button>
-                  <button type="button" data-shape="sharp">Sharp</button>
-                </div>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">System tray icon style</div>
-                  <div class="setting-desc">Switch the Windows taskbar tray icon live (all support red unread dot).</div>
-                </div>
-                <div class="segmented" id="set-tray-style">
-                  <button type="button" data-tray="glass">Glass</button>
-                  <button type="button" data-tray="mono-white">Mono</button>
-                  <button type="button" data-tray="neon-cyan">Neon</button>
-                  <button type="button" data-tray="minimal-dot">Ring</button>
-                </div>
-              </div>
-
-              <div class="setting-row adv-only">
-                <div>
-                  <div class="setting-title">Glass blur intensity</div>
-                  <div class="setting-desc">Lower blur saves GPU on older laptops.</div>
-                </div>
-                <div class="segmented" id="set-glass-blur">
-                  <button type="button" data-blur="off">Off</button>
-                  <button type="button" data-blur="subtle">Subtle</button>
-                  <button type="button" data-blur="full">Full</button>
-                </div>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Active tile glow</div>
-                  <div class="setting-desc">Show luminous brand-tinted underglow behind the active service.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-active-glow" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Show names in Top / Bottom bar</div>
-                  <div class="setting-desc">Display service names beside icons when using horizontal layouts.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-horiz-labels" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Show active service pill in titlebar</div>
-                  <div class="setting-desc">Display the current service name badge in the glass titlebar.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-titlebar-pill" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-block">
-                <div class="slider-header">
+                <div class="setting-row">
                   <div>
-                    <div class="setting-title">Icon spacing</div>
-                    <div class="setting-desc">Gap between service tiles (4px – 18px).</div>
+                    <div class="setting-title">Interface Mode</div>
+                    <div class="setting-desc">Quickly switch Trelli's own shell between Dark and Light mode.</div>
                   </div>
-                  <span id="icon-gap-val" class="slider-val">9px</span>
+                  <div class="segmented" id="set-ui-mode">
+                    <button type="button" data-mode="dark">Dark</button>
+                    <button type="button" data-mode="light">Light</button>
+                  </div>
                 </div>
-                <input id="set-icon-gap" class="range-slider" type="range" min="4" max="18" step="1" value="9" />
-              </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Default website dark mode</div>
-                  <div class="setting-desc">Applied to newly added services (override any site in its Customize menu).</div>
+                <div class="setting-block">
+                  <div class="setting-title">Design System Theme</div>
+                  <div class="setting-desc">5 distinct styles (alternate fonts, borders &amp; surfaces) + classic palettes.</div>
+                  <div class="theme-grid" id="set-theme">
+                    <button type="button" class="theme-card" data-theme="liquid-glass">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#0f172a,#38bdf8)"></span>
+                      <span>Liquid Glass</span>
+                    </button>
+                    <button type="button" class="theme-card" data-theme="swiss-minimal">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#18181b,#fafafa)"></span>
+                      <span>Swiss Minimal</span>
+                    </button>
+                    <button type="button" class="theme-card" data-theme="neo-brutalist">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#111111,#facc15)"></span>
+                      <span>Neo-Brutalist</span>
+                    </button>
+                    <button type="button" class="theme-card" data-theme="soft-clay">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#1f2233,#fb7185)"></span>
+                      <span>Soft Clay</span>
+                    </button>
+                    <button type="button" class="theme-card" data-theme="cyber-oled">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#000000,#22d3ee)"></span>
+                      <span>Cyber OLED</span>
+                    </button>
+                    <button type="button" class="theme-card" data-theme="ocean">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#07111e,#0ea5e9)"></span>
+                      <span>Ocean</span>
+                    </button>
+                    <button type="button" class="theme-card" data-theme="forest">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#07140f,#34d399)"></span>
+                      <span>Forest</span>
+                    </button>
+                    <button type="button" class="theme-card" data-theme="sakura">
+                      <span class="theme-dot" style="background:linear-gradient(135deg,#fdf2f6,#ec4899)"></span>
+                      <span>Sakura</span>
+                    </button>
+                  </div>
                 </div>
-                <div class="segmented" id="set-default-dark-mode">
-                  <button type="button" data-dm="system">System</button>
-                  <button type="button" data-dm="native-dark">Native Dark</button>
-                  <button type="button" data-dm="force-dark">Force CSS</button>
-                </div>
-              </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Animated neon splash screen</div>
-                  <div class="setting-desc">Show a quick (~0.6s) glowing Trelli logo animation when launching.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-show-splash" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Integrated glass titlebar</div>
-                  <div class="setting-desc">Use Trelli's frosted top bar. Disable anytime to restore the native Windows titlebar.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-custom-titlebar" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Detailed Sidebar (show service names)</div>
-                  <div class="setting-desc">Expand the vertical sidebar to display service names &amp; unread counts beside icons.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-expanded-sidebar" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Show Address Bar</div>
-                  <div class="setting-desc">Display a slim Back / Forward / URL bar above the active web app.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-address-bar" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Mini Mode</div>
-                  <div class="setting-desc">Ultra-compact rail (42px) &amp; crisp mini icons (26px) for maximum workspace real estate.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-mini-mode" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-block">
-                <div class="slider-header">
+                <div class="setting-row adv-only">
                   <div>
-                    <div class="setting-title">Sidebar width</div>
-                    <div class="setting-desc">Drag the sidebar edge or slide smoothly (40px – 110px).</div>
+                    <div class="setting-title">UI Font Family</div>
+                    <div class="setting-desc">Override Trelli's interface font independently of your theme.</div>
                   </div>
-                  <span id="sidebar-width-val" class="slider-val">64px</span>
+                  <select id="set-ui-font" class="select-input">
+                    <option value="theme-default">Theme Default</option>
+                    <option value="system">Windows System (Segoe UI)</option>
+                    <option value="geometric">Geometric (Bahnschrift)</option>
+                    <option value="rounded">Friendly Rounded</option>
+                    <option value="mono">Monospace (Cascadia / Consolas)</option>
+                    <option value="editorial">Editorial Serif (Georgia)</option>
+                  </select>
                 </div>
-                <input id="set-sidebar-width" class="range-slider" type="range" min="40" max="110" step="2" value="64" />
+
+                <div class="setting-block adv-only">
+                  <div class="setting-title">Custom Accent Color</div>
+                  <div class="setting-desc">Override the active theme's highlight color, or reset to theme default.</div>
+                  <div class="accent-row" id="set-custom-accent"></div>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Default website dark mode</div>
+                    <div class="setting-desc">Applied to newly added services (override any site in its Customize menu).</div>
+                  </div>
+                  <div class="segmented" id="set-default-dark-mode">
+                    <button type="button" data-dm="system">System</button>
+                    <button type="button" data-dm="native-dark">Native Dark</button>
+                    <button type="button" data-dm="force-dark">Force CSS</button>
+                  </div>
+                </div>
               </div>
 
-              <div class="setting-block">
-                <div class="slider-header">
-                  <div>
-                    <div class="setting-title">Icon size</div>
-                    <div class="setting-desc">Scales icons &amp; Top/Bottom bar height automatically (24px – 64px).</div>
+              <div class="settings-group">
+                <div class="settings-group-header">Layout &amp; Sidebar</div>
+
+                <div class="setting-block">
+                  <div class="setting-title">Workspace Layout</div>
+                  <div class="setting-desc">Move your service bar anywhere — Notch Island floats transparently over the full-bleed page.</div>
+                  <div class="layout-grid" id="set-layout-mode">
+                    <button type="button" class="layout-card" data-layout="vertical-left">
+                      <span class="layout-mini lm-left"><i></i><b></b></span>
+                      <span>Left Rail</span>
+                    </button>
+                    <button type="button" class="layout-card" data-layout="vertical-right">
+                      <span class="layout-mini lm-right"><b></b><i></i></span>
+                      <span>Right Rail</span>
+                    </button>
+                    <button type="button" class="layout-card" data-layout="horizontal-top">
+                      <span class="layout-mini lm-top"><i></i><b></b></span>
+                      <span>Top Bar</span>
+                    </button>
+                    <button type="button" class="layout-card" data-layout="horizontal-bottom">
+                      <span class="layout-mini lm-bottom"><b></b><i></i></span>
+                      <span>Bottom Dock</span>
+                    </button>
+                    <button type="button" class="layout-card" data-layout="floating-island">
+                      <span class="layout-mini lm-island"><i></i><b></b></span>
+                      <span>Notch Island</span>
+                    </button>
                   </div>
-                  <span id="icon-size-val" class="slider-val">42px</span>
                 </div>
-                <input id="set-icon-size" class="range-slider" type="range" min="24" max="64" step="2" value="42" />
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Detailed Sidebar (show service names)</div>
+                    <div class="setting-desc">Expand the vertical sidebar to display service names &amp; unread counts beside icons.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-expanded-sidebar" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Mini Mode</div>
+                    <div class="setting-desc">Ultra-compact rail (44px) &amp; crisp mini icons (28px) for maximum workspace real estate.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-mini-mode" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-block adv-only">
+                  <div class="slider-header">
+                    <div>
+                      <div class="setting-title">Sidebar width</div>
+                      <div class="setting-desc">Drag the sidebar edge or slide smoothly (40px – 110px).</div>
+                    </div>
+                    <span id="sidebar-width-val" class="slider-val">64px</span>
+                  </div>
+                  <input id="set-sidebar-width" class="range-slider" type="range" min="40" max="110" step="2" value="64" />
+                </div>
+
+                <div class="setting-block">
+                  <div class="slider-header">
+                    <div>
+                      <div class="setting-title">Icon size</div>
+                      <div class="setting-desc">Scales icons &amp; Top/Bottom bar height automatically (24px – 64px).</div>
+                    </div>
+                    <span id="icon-size-val" class="slider-val">42px</span>
+                  </div>
+                  <input id="set-icon-size" class="range-slider" type="range" min="24" max="64" step="2" value="42" />
+                </div>
+
+                <div class="setting-block adv-only">
+                  <div class="slider-header">
+                    <div>
+                      <div class="setting-title">Icon spacing</div>
+                      <div class="setting-desc">Gap between service tiles (4px – 18px).</div>
+                    </div>
+                    <span id="icon-gap-val" class="slider-val">9px</span>
+                  </div>
+                  <input id="set-icon-gap" class="range-slider" type="range" min="4" max="18" step="1" value="9" />
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Show names in Top / Bottom bar</div>
+                    <div class="setting-desc">Display service names beside icons when using horizontal layouts.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-horiz-labels" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-header">Icons &amp; Surface</div>
+
+                <div class="setting-block">
+                  <div class="setting-title">Icon Pack</div>
+                  <div class="setting-desc">Applies live to all 31 services across the rail and catalog.</div>
+                  <div class="icon-pack-grid" id="set-icon-pack">
+                    <button type="button" class="pack-card" data-pack="brand-hq">
+                      <span class="pack-preview pack-prev-hq">HQ</span>
+                      <span class="pack-name">OG Brand HQ</span>
+                      <span class="pack-sub">Transparent brand</span>
+                    </button>
+                    <button type="button" class="pack-card" data-pack="glass">
+                      <span class="pack-preview pack-prev-glass">WA</span>
+                      <span class="pack-name">Glass Prism</span>
+                      <span class="pack-sub">Frosted translucent</span>
+                    </button>
+                    <button type="button" class="pack-card" data-pack="oled-neon">
+                      <span class="pack-preview pack-prev-neon">WA</span>
+                      <span class="pack-name">Neon Glow</span>
+                      <span class="pack-sub">Transparent + glow</span>
+                    </button>
+                    <button type="button" class="pack-card" data-pack="vivid">
+                      <span class="pack-preview pack-prev-vivid">WA</span>
+                      <span class="pack-name">Solid Vivid</span>
+                      <span class="pack-sub">High-contrast fill</span>
+                    </button>
+                    <button type="button" class="pack-card" data-pack="mono">
+                      <span class="pack-preview pack-prev-mono">WA</span>
+                      <span class="pack-name">Minimal Mono</span>
+                      <span class="pack-sub">Stealth monochrome</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Tile shape</div>
+                    <div class="setting-desc">Choose the geometry of service icons.</div>
+                  </div>
+                  <div class="segmented" id="set-tile-shape">
+                    <button type="button" data-shape="squircle">Squircle</button>
+                    <button type="button" data-shape="rounded">Rounded</button>
+                    <button type="button" data-shape="circle">Circle</button>
+                    <button type="button" data-shape="sharp">Sharp</button>
+                  </div>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">System tray icon style</div>
+                    <div class="setting-desc">Switch the Windows taskbar tray icon live (all support red unread dot).</div>
+                  </div>
+                  <div class="segmented" id="set-tray-style">
+                    <button type="button" data-tray="glass">Glass</button>
+                    <button type="button" data-tray="mono-white">Mono</button>
+                    <button type="button" data-tray="neon-cyan">Neon</button>
+                    <button type="button" data-tray="minimal-dot">Ring</button>
+                  </div>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Glass blur intensity</div>
+                    <div class="setting-desc">Lower blur saves GPU &amp; RAM on laptops.</div>
+                  </div>
+                  <div class="segmented" id="set-glass-blur">
+                    <button type="button" data-blur="off">Off</button>
+                    <button type="button" data-blur="subtle">Subtle</button>
+                    <button type="button" data-blur="full">Full</button>
+                  </div>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Active tile glow</div>
+                    <div class="setting-desc">Show luminous brand-tinted underglow behind the active service.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-active-glow" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="settings-group adv-only">
+                <div class="settings-group-header">Window Chrome &amp; Startup Animation</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Integrated glass titlebar</div>
+                    <div class="setting-desc">Use Trelli's frosted top bar. Disable anytime to restore the native Windows titlebar.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-custom-titlebar" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Show active service pill in titlebar</div>
+                    <div class="setting-desc">Display the current service name badge in the glass titlebar.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-titlebar-pill" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Show Address Bar</div>
+                    <div class="setting-desc">Display a slim Back / Forward / URL bar above the active web app.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-address-bar" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Animated neon splash screen (first launch)</div>
+                    <div class="setting-desc">Plays a 1.1s glowing Trelli intro on first launch. Click Preview anytime to replay.</div>
+                  </div>
+                  <div class="dnd-controls">
+                    <button type="button" id="btn-preview-splash" class="ghost-btn">Preview</button>
+                    <label class="switch">
+                      <input id="set-show-splash" type="checkbox" />
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                </div>
               </div>
             </div>
 
