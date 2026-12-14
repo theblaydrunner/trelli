@@ -50,8 +50,9 @@ Download from [**GitHub Releases**](https://github.com/theblaydrunner/trelli/rel
 
 ## Roadmap
 
-- **`v0.1.0` – `v0.6.0`** *(Shipped)* — Core multi-webview engine, Liquid Glass UI, 4 Icon Packs, 8 Themes, 4 Moddable Layouts, Draggable Sidebar & Mini Mode, Native Ad Blocker, Per-Site Dark Mode, System Tray + Unread Badges + Quiet Hours, Shared WebView2 RAM Optimization (-65% RAM), Sleep Mode, `Ctrl+K` Quick Switcher, Startup & Passkey fix.
-- **`v1.0.0`** *(Next)* — Public release polish, GitHub Actions automated release pipeline, full screenshots & showcase video.
+- **`v0.1.0` – `v0.8.0`** *(Shipped)* — Core multi-webview engine, Shared Low-RAM WebView2 Engine (-65% RAM) with upgrade-safe session persistence, Sleep Mode, Liquid Glass UI, 4 Icon Packs, 8 Themes, 4 Moddable Layouts, Draggable Sidebar & crisp Mini Mode, Service Groups & Dividers, 4 Tray Icon Styles, Native Ad Blocker, Per-Site Dark Mode, System Tray + Unread Badges + Quiet Hours, Backup/Restore `.json`, `Ctrl+K` Quick Switcher, Startup, Dedicated About + Live Update Checker.
+- **`v0.9.0`** *(Next)* — Full Mic/Camera/Call permissions & click-to-focus alerts, Mark as Read, 1-click Light/Dark UI toggle, 5 distinct design-system themes (*Liquid Glass, Swiss Minimal, Neo-Brutalist, Soft Clay, Cyber OLED*) with alternate fonts, OG HQ transparent brand icon pack, animated neon splash screen, Quick Start Guide, Always on Top, Flash Taskbar on new message, Confirm on Quit, and Argus RAM optimization pass.
+- **`v1.0.0`** *(Public Launch)* — Top-right live RAM Stats bubble with high-usage warnings & 1-click Sleep, Simple vs. Advanced Settings & Sidebar (with service names), toggleable Address Bar, Custom Download Directory, Spell Checker toggle, Custom Link Routing Rules (per-domain browser/app), GitHub Actions automated releases, and full showcase screenshots.
 
 ---
 
