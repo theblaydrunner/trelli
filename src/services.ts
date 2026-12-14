@@ -298,6 +298,37 @@ export const COLOR_SWATCHES: string[] = [
   "#52525B",
 ];
 
+export function renderBrandHqGlyph(catalogId: string, fallbackShort: string, color: string): string {
+  // Crisp, transparent-background official-style multi-tone vector brand marks (100% offline, zero pixelation at any size)
+  switch (catalogId) {
+    case "whatsapp":
+    case "whatsapp-business":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><path d="M16 3C8.82 3 3 8.82 3 16c0 2.34.62 4.54 1.72 6.44L3 29l6.76-1.76A12.93 12.93 0 0 0 16 29c7.18 0 13-5.82 13-13S23.18 3 16 3z" fill="#25D366"/><path d="M22.2 19.3c-.3-.15-1.8-.9-2.08-1-.28-.1-.48-.15-.68.15s-.78 1-.96 1.2c-.18.2-.35.22-.65.07-.3-.15-1.27-.47-2.42-1.5-.9-.8-1.5-1.78-1.68-2.08-.18-.3-.02-.46.13-.61.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.38-.02-.53-.08-.15-.68-1.64-.93-2.25-.25-.6-.5-.52-.68-.53h-.58c-.2 0-.53.08-.8.38-.28.3-1.05 1.03-1.05 2.5s1.08 2.9 1.23 3.1c.15.2 2.12 3.24 5.14 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.8-.74 2.05-1.45.25-.71.25-1.32.18-1.45-.08-.12-.28-.2-.58-.35z" fill="#fff"/></svg>`;
+    case "messenger":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><defs><linearGradient id="bhq-mg" x1="4" y1="28" x2="28" y2="4" gradientUnits="userSpaceOnUse"><stop stop-color="#0099FF"/><stop offset=".6" stop-color="#A033FF"/><stop offset="1" stop-color="#FF5280"/></linearGradient></defs><path d="M16 3C8.6 3 3 8.38 3 15.24c0 3.74 1.66 7.08 4.46 9.3V29l4.16-2.28c1.38.38 2.86.6 4.38.6 7.4 0 13-5.38 13-12.08S23.4 3 16 3z" fill="url(#bhq-mg)"/><path d="M9.2 19.2l4.4-7 3.1 2.5 5.1-2.8-4.4 7-3.1-2.5-5.1 2.8z" fill="#fff"/></svg>`;
+    case "google-messages":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="4" width="26" height="20" rx="6" fill="#1A73E8"/><path d="M9 24l-4 5v-5h4z" fill="#1A73E8"/><rect x="8.5" y="10.5" width="15" height="2.4" rx="1.2" fill="#fff"/><rect x="8.5" y="15.5" width="10.5" height="2.4" rx="1.2" fill="#D2E3FC"/></svg>`;
+    case "telegram":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><circle cx="16" cy="16" r="13" fill="#26A5E4"/><path d="M22.5 10.2l-2.4 11.4c-.18.8-.65 1-1.32.62l-3.65-2.7-1.76 1.7c-.2.2-.36.36-.73.36l.26-3.7 6.75-6.1c.3-.26-.06-.4-.46-.14l-8.35 5.26-3.6-1.12c-.78-.24-.8-.78.16-1.16l14.08-5.43c.65-.24 1.22.15 1.02 1.01z" fill="#fff"/></svg>`;
+    case "instagram":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><defs><linearGradient id="bhq-ig" x1="4" y1="28" x2="28" y2="4" gradientUnits="userSpaceOnUse"><stop stop-color="#FD5"/><stop offset=".5" stop-color="#FF543E"/><stop offset="1" stop-color="#C837AB"/></linearGradient></defs><rect x="3" y="3" width="26" height="26" rx="7.5" fill="url(#bhq-ig)"/><rect x="8" y="8" width="16" height="16" rx="4.5" stroke="#fff" stroke-width="2.1"/><circle cx="16" cy="16" r="3.6" stroke="#fff" stroke-width="2.1"/><circle cx="20.6" cy="11.4" r="1.2" fill="#fff"/></svg>`;
+    case "discord":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="4" width="26" height="24" rx="7" fill="#5865F2"/><path d="M22.5 10.6a14 14 0 0 0-3.5-1.1l-.4.8a12.5 12.5 0 0 0-5.2 0l-.4-.8a14 14 0 0 0-3.5 1.1c-2.2 3.3-2.8 6.5-2.5 9.7a14.4 14.4 0 0 0 4.3 2.2l.9-1.5a9.4 9.4 0 0 1-1.5-.7l.4-.3a10 10 0 0 0 9.8 0l.4.3c-.5.3-1 .5-1.5.7l.9 1.5a14.4 14.4 0 0 0 4.3-2.2c.4-3.7-.6-6.9-2.5-9.7z" fill="#fff"/><circle cx="12.8" cy="16.6" r="1.5" fill="#5865F2"/><circle cx="19.2" cy="16.6" r="1.5" fill="#5865F2"/></svg>`;
+    case "gmail":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="6" width="26" height="20" rx="4" fill="#fff"/><path d="M5 8.5L16 16.5L27 8.5" stroke="#EA4335" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 10v14h4v-9.5L16 19l7-4.5V24h4V10" fill="none" stroke="#4285F4" stroke-width="2.2"/></svg>`;
+    case "slack":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="3" width="26" height="26" rx="7" fill="#4A154B"/><rect x="11" y="7" width="3.5" height="18" rx="1.75" fill="#36C5F0"/><rect x="17.5" y="7" width="3.5" height="18" rx="1.75" fill="#2EB67D"/><rect x="7" y="11" width="18" height="3.5" rx="1.75" fill="#ECB22E"/><rect x="7" y="17.5" width="18" height="3.5" rx="1.75" fill="#E01E5A"/></svg>`;
+    case "chatgpt":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="3" width="26" height="26" rx="7" fill="#10A37F"/><path d="M16 8v16M9.1 12l13.8 8M22.9 12l-13.8 8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="16" r="3.4" fill="#10A37F" stroke="#fff" stroke-width="2.2"/></svg>`;
+    case "claude":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="3" width="26" height="26" rx="7" fill="#D97757"/><path d="M16 7v18M8.5 11.5l15 9M23.5 11.5l-15 9" stroke="#FFF7ED" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+    case "gemini":
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><defs><linearGradient id="bhq-ge" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse"><stop stop-color="#4285F4"/><stop offset="1" stop-color="#9B72CB"/></linearGradient></defs><path d="M16 3l3.6 9.4L29 16l-9.4 3.6L16 29l-3.6-9.4L3 16l9.4-3.6L16 3z" fill="url(#bhq-ge)"/></svg>`;
+    default:
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="3" width="26" height="26" rx="8" fill="${color}"/><text x="16" y="20.5" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" font-family="Segoe UI, sans-serif">${fallbackShort.slice(0, 2).toUpperCase()}</text></svg>`;
+  }
+}
+
 export function renderServiceGlyph(catalogId: string, fallbackShort: string): string {
   switch (catalogId) {
     case "whatsapp":

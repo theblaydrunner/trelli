@@ -63,6 +63,12 @@ pub struct AppSettings {
     pub layout_mode: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_ui_mode")]
+    pub ui_mode: String,
+    #[serde(default = "default_true")]
+    pub show_splash: bool,
+    #[serde(default)]
+    pub quick_start_dismissed: bool,
     #[serde(default)]
     pub custom_accent: Option<String>,
     #[serde(default = "default_icon_pack")]
@@ -137,6 +143,10 @@ fn default_theme() -> String {
     "liquid-glass".to_string()
 }
 
+fn default_ui_mode() -> String {
+    "dark".to_string()
+}
+
 fn default_icon_pack() -> String {
     "glass".to_string()
 }
@@ -174,6 +184,9 @@ impl Default for AppSettings {
             mini_mode: false,
             layout_mode: default_layout_mode(),
             theme: default_theme(),
+            ui_mode: default_ui_mode(),
+            show_splash: true,
+            quick_start_dismissed: false,
             custom_accent: None,
             icon_pack: default_icon_pack(),
             tile_shape: default_tile_shape(),

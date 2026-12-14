@@ -2052,3 +2052,256 @@ kbd {
   font-size: 10.5px;
   font-weight: 500;
 }
+
+/* ===== v0.9.3 Neon Splash, Light/Dark Toggle, 5 Design Systems & OG Brand HQ ===== */
+.splash-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: #04060b;
+  display: grid;
+  place-items: center;
+  animation: splash-fade 0.65s cubic-bezier(0.2, 0, 0, 1) forwards;
+  pointer-events: none;
+}
+
+.splash-core {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.splash-mark {
+  animation: neon-ignite 0.55s ease-out forwards;
+  filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.85)) drop-shadow(0 0 42px rgba(56, 189, 248, 0.45));
+}
+
+.splash-word {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: #e0f2fe;
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.85);
+}
+
+@keyframes neon-ignite {
+  0% { opacity: 0; transform: scale(0.86); filter: drop-shadow(0 0 0 rgba(56, 189, 248, 0)); }
+  55% { opacity: 1; transform: scale(1.03); filter: drop-shadow(0 0 26px rgba(56, 189, 248, 0.95)); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes splash-fade {
+  0%, 72% { opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
+}
+
+/* OG Brand HQ Icon Pack (transparent background, crisp official-style SVG) */
+.icon-pack-grid {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.pack-prev-hq {
+  background: transparent;
+  border: 1px dashed var(--border-specular);
+  color: #25d366;
+}
+
+:root[data-icon-pack="brand-hq"] .service-item,
+:root[data-icon-pack="brand-hq"] .catalog-icon,
+:root[data-icon-pack="brand-hq"] .svc-preview-tile {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-icon-pack="brand-hq"] .service-item svg,
+:root[data-icon-pack="brand-hq"] .catalog-icon svg {
+  width: 82%;
+  height: 82%;
+}
+
+:root[data-icon-pack="brand-hq"] .service-item:hover {
+  background: var(--glass-surface);
+  border-color: var(--border-hairline);
+}
+
+:root[data-icon-pack="brand-hq"] .service-item.active {
+  background: var(--glass-surface-hover);
+  border-color: var(--border-specular);
+  box-shadow: 0 4px 16px -4px color-mix(in srgb, var(--svc-color) 45%, transparent);
+}
+
+/* 1-Click Light UI Mode (works with any Design System theme!) */
+:root[data-ui-mode="light"] {
+  --bg-canvas: #f1f5f9;
+  --glass-rail: rgba(248, 250, 252, 0.84);
+  --glass-surface: rgba(15, 23, 42, 0.05);
+  --glass-surface-hover: rgba(15, 23, 42, 0.09);
+  --glass-modal: rgba(255, 255, 255, 0.92);
+  --glass-panel: rgba(255, 255, 255, 0.72);
+  --border-hairline: rgba(15, 23, 42, 0.11);
+  --border-specular: rgba(15, 23, 42, 0.18);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --accent: #0284c7;
+  --accent-bright: #0369a1;
+  --accent-fg: #ffffff;
+}
+
+:root[data-ui-mode="light"] .text-input,
+:root[data-ui-mode="light"] .path-code,
+:root[data-ui-mode="light"] .segmented,
+:root[data-ui-mode="light"] .pack-card,
+:root[data-ui-mode="light"] .selected-tag-box,
+:root[data-ui-mode="light"] .time-input,
+:root[data-ui-mode="light"] .select-input {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+:root[data-ui-mode="light"] .empty-glass-card {
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
+}
+
+:root[data-ui-mode="light"] .service-item {
+  color: color-mix(in srgb, var(--svc-color) 85%, #0f172a);
+}
+
+/* ===== 5 Distinct Design-System Themes (uupm.cc + designer-skills) ===== */
+
+/* 1. Swiss Minimal — Editorial precision, zero blur, crisp hairlines */
+:root[data-theme="swiss-minimal"] {
+  --bg-canvas: #111113;
+  --glass-rail: #141417;
+  --glass-modal: #16161a;
+  --border-hairline: rgba(255, 255, 255, 0.12);
+  --border-specular: rgba(255, 255, 255, 0.24);
+  --accent: #fafafa;
+  --accent-bright: #ffffff;
+  --accent-fg: #09090b;
+}
+:root[data-theme="swiss-minimal"][data-ui-mode="light"] {
+  --bg-canvas: #fafafa;
+  --glass-rail: #ffffff;
+  --glass-modal: #ffffff;
+  --accent: #18181b;
+  --accent-bright: #09090b;
+  --accent-fg: #ffffff;
+}
+:root[data-theme="swiss-minimal"] body,
+:root[data-theme="swiss-minimal"] #shell {
+  font-family: "Bahnschrift", "Helvetica Neue", "Segoe UI", sans-serif;
+}
+:root[data-theme="swiss-minimal"] #sidebar,
+:root[data-theme="swiss-minimal"] .titlebar,
+:root[data-theme="swiss-minimal"] .modal {
+  backdrop-filter: none;
+  border-radius: 6px;
+}
+
+/* 2. Neo-Brutalist — Bold 2px borders, hard offset shadows, monospace headings */
+:root[data-theme="neo-brutalist"] {
+  --bg-canvas: #121212;
+  --glass-rail: #1a1a1a;
+  --glass-modal: #181818;
+  --border-hairline: #3f3f46;
+  --border-specular: #facc15;
+  --accent: #facc15;
+  --accent-bright: #fde047;
+  --accent-fg: #09090b;
+}
+:root[data-theme="neo-brutalist"][data-ui-mode="light"] {
+  --bg-canvas: #fefce8;
+  --glass-rail: #ffffff;
+  --glass-modal: #ffffff;
+  --border-hairline: #18181b;
+  --border-specular: #18181b;
+  --accent: #eab308;
+  --accent-fg: #09090b;
+}
+:root[data-theme="neo-brutalist"] body,
+:root[data-theme="neo-brutalist"] #shell {
+  font-family: "Cascadia Code", "Consolas", "Segoe UI", monospace;
+}
+:root[data-theme="neo-brutalist"] .modal,
+:root[data-theme="neo-brutalist"] .service-item,
+:root[data-theme="neo-brutalist"] .setting-row,
+:root[data-theme="neo-brutalist"] .setting-block,
+:root[data-theme="neo-brutalist"] .primary-btn {
+  border-width: 2px;
+  border-radius: 4px;
+  box-shadow: 3px 3px 0 0 var(--accent);
+}
+
+/* 3. Soft Clay — Pillowy claymorphism, warm depth, friendly rounded type */
+:root[data-theme="soft-clay"] {
+  --bg-canvas: #171925;
+  --glass-rail: #1f2233;
+  --glass-modal: #22263a;
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-specular: rgba(255, 255, 255, 0.18);
+  --accent: #fb7185;
+  --accent-bright: #fda4af;
+  --accent-fg: #1f0a10;
+}
+:root[data-theme="soft-clay"][data-ui-mode="light"] {
+  --bg-canvas: #f3eff8;
+  --glass-rail: #fbf9fe;
+  --glass-modal: #ffffff;
+  --accent: #e11d48;
+  --accent-fg: #ffffff;
+}
+:root[data-theme="soft-clay"] body,
+:root[data-theme="soft-clay"] #shell {
+  font-family: "Segoe UI Variable Display", "Trebuchet MS", "Segoe UI", sans-serif;
+}
+:root[data-theme="soft-clay"] .service-item,
+:root[data-theme="soft-clay"] .modal,
+:root[data-theme="soft-clay"] .setting-row {
+  border-radius: 16px;
+  box-shadow:
+    inset 2px 2px 5px rgba(255, 255, 255, 0.12),
+    inset -2px -3px 6px rgba(0, 0, 0, 0.28),
+    0 10px 24px rgba(0, 0, 0, 0.3);
+}
+
+/* 4. Cyber OLED — Pure pitch black + HUD monospace + electric cyan telemetry */
+:root[data-theme="cyber-oled"] {
+  --bg-canvas: #000000;
+  --glass-rail: #020305;
+  --glass-modal: rgba(4, 6, 10, 0.96);
+  --border-hairline: rgba(34, 211, 238, 0.18);
+  --border-specular: rgba(34, 211, 238, 0.45);
+  --accent: #22d3ee;
+  --accent-bright: #67e8f9;
+  --accent-fg: #021116;
+}
+:root[data-theme="cyber-oled"] body,
+:root[data-theme="cyber-oled"] #shell {
+  font-family: "Cascadia Mono", "Consolas", "Segoe UI", monospace;
+}
+
+/* Quick Start Guide steps */
+.qs-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--glass-panel);
+}
+
+.qs-num {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 13px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}

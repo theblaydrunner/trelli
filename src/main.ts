@@ -6,6 +6,7 @@ import {
   COLOR_SWATCHES,
   EMOJI_TAGS,
   SERVICE_CATALOG,
+  renderBrandHqGlyph,
   renderServiceGlyph,
 } from "./services";
 import type {
@@ -20,6 +21,7 @@ import type {
   ThemeId,
   TileShape,
   TrayIconStyle,
+  UiMode,
 } from "./types";
 
 let state: AppStateSnapshot = {
@@ -32,6 +34,9 @@ let state: AppStateSnapshot = {
     miniMode: false,
     layoutMode: "vertical-left",
     theme: "liquid-glass",
+    uiMode: "dark",
+    showSplash: true,
+    quickStartDismissed: false,
     customAccent: null,
     iconPack: "glass",
     tileShape: "squircle",
@@ -60,7 +65,7 @@ let state: AppStateSnapshot = {
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.9.0",
+  version: "0.9.3",
   blockedRequests: 0,
   unreadCounts: {},
   sleepingIds: [],
@@ -107,6 +112,12 @@ const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectEl
 const svcEditGroupEl = document.getElementById("svc-edit-group") as HTMLInputElement;
 const svcEditDividerEl = document.getElementById("svc-edit-divider") as HTMLInputElement;
 const btnDndEl = document.getElementById("btn-dnd")!;
+const btnUiModeEl = document.getElementById("btn-ui-mode")!;
+const splashScreenEl = document.getElementById("splash-screen")!;
+const modalQuickStartEl = document.getElementById("modal-quickstart")!;
+const qsNeverAgainEl = document.getElementById("qs-never-again") as HTMLInputElement;
+const setUiModeEl = document.getElementById("set-ui-mode")!;
+const setShowSplashEl = document.getElementById("set-show-splash") as HTMLInputElement;
 const sidebarResizerEl = document.getElementById("sidebar-resizer")!;
 const modalQuickEl = document.getElementById("modal-quick")!;
 const modalQuitEl = document.getElementById("modal-quit")!;
@@ -165,6 +176,13 @@ async function setOverlayOpen(open: boolean) {
   await invoke("set_overlay_open", { open });
 }
 
+function glyphFor(catalogId: string, short: string, color: string): string {
+  if (state.settings.iconPack === "brand-hq") {
+    return renderBrandHqGlyph(catalogId, short, color);
+  }
+  return renderServiceGlyph(catalogId, short);
+}
+
 function anyOverlayOpen(): boolean {
   return (
     !modalAddEl.classList.contains("hidden") ||
@@ -172,6 +190,7 @@ function anyOverlayOpen(): boolean {
     !modalSettingsEl.classList.contains("hidden") ||
     !modalQuickEl.classList.contains("hidden") ||
     !modalQuitEl.classList.contains("hidden") ||
+    !modalQuickStartEl.classList.contains("hidden") ||
     !contextMenuEl.classList.contains("hidden")
   );
 }
@@ -182,6 +201,7 @@ async function closeAllOverlays() {
   modalSettingsEl.classList.add("hidden");
   modalQuickEl.classList.add("hidden");
   modalQuitEl.classList.add("hidden");
+  modalQuickStartEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   editingServiceId = null;
   await setOverlayOpen(false);
@@ -192,6 +212,7 @@ function applyChromeSettings() {
   document.documentElement.dataset.iconPack = state.settings.iconPack || "glass";
   document.documentElement.dataset.layout = state.settings.layoutMode || "vertical-left";
   document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
+  document.documentElement.dataset.uiMode = state.settings.uiMode || "dark";
   document.documentElement.dataset.mini = state.settings.miniMode ? "true" : "false";
   document.documentElement.dataset.tileShape = state.settings.tileShape || "squircle";
   document.documentElement.dataset.glassBlur = state.settings.glassBlur || "full";
@@ -268,7 +289,7 @@ function renderSidebar() {
     const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
     const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
     const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
-    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}`;
+    btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}`;
 
     btn.addEventListener("click", () => {
       void switchService(svc.id);
@@ -543,7 +564,11 @@ function renderSettingsModal() {
   setAdblockEl.checked = state.settings.adblockEnabled;
   adblockCounterEl.textContent = `${state.blockedRequests.toLocaleString()} blocked`;
   setCustomTitlebarEl.checked = state.settings.customTitlebar;
+  setShowSplashEl.checked = state.settings.showSplash !== false;
   setMiniModeEl.checked = state.settings.miniMode;
+  setUiModeEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === (state.settings.uiMode || "dark"));
+  });
   setActiveGlowEl.checked = state.settings.showActiveGlow !== false;
   setHorizLabelsEl.checked = Boolean(state.settings.showHorizontalLabels);
   setTitlebarPillEl.checked = state.settings.showTitlebarPill !== false;
@@ -761,10 +786,11 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
 }
 
 async function openWorkspaceContextMenu(x: number, y: number) {
-  const packs: IconPack[] = ["glass", "oled-neon", "vivid", "mono"];
+  const packs: IconPack[] = ["brand-hq", "glass", "oled-neon", "vivid", "mono"];
   const labels: Record<IconPack, string> = {
+    "brand-hq": "OG Brand HQ",
     glass: "Glass Prism",
-    "oled-neon": "OLED Neon",
+    "oled-neon": "Neon Glow",
     vivid: "Solid Vivid",
     mono: "Minimal Mono",
   };
@@ -888,6 +914,10 @@ document.getElementById("btn-empty-add")!.addEventListener("click", () => void o
 document.getElementById("btn-reload")!.addEventListener("click", () => void reloadService());
 btnDndEl.addEventListener("click", () => {
   void saveSettingsPatch({ globalMute: !state.settings.globalMute });
+});
+btnUiModeEl.addEventListener("click", () => {
+  const next: UiMode = (state.settings.uiMode || "dark") === "dark" ? "light" : "dark";
+  void saveSettingsPatch({ uiMode: next });
 });
 document.getElementById("btn-settings")!.addEventListener("click", () => void openSettingsModal());
 
@@ -1071,6 +1101,28 @@ setAdblockEl.addEventListener("change", () => {
 setCustomTitlebarEl.addEventListener("change", () => {
   void saveSettingsPatch({ customTitlebar: setCustomTitlebarEl.checked });
 });
+setShowSplashEl.addEventListener("change", () => {
+  void saveSettingsPatch({ showSplash: setShowSplashEl.checked });
+});
+setUiModeEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const uiMode = btn.dataset.mode as UiMode | undefined;
+    if (uiMode) void saveSettingsPatch({ uiMode });
+  });
+});
+
+document.getElementById("btn-open-quickstart")!.addEventListener("click", async () => {
+  await closeAllOverlays();
+  qsNeverAgainEl.checked = Boolean(state.settings.quickStartDismissed);
+  modalQuickStartEl.classList.remove("hidden");
+  await setOverlayOpen(true);
+});
+
+document.getElementById("btn-qs-done")!.addEventListener("click", async () => {
+  await saveSettingsPatch({ quickStartDismissed: qsNeverAgainEl.checked });
+  await closeAllOverlays();
+});
+
 setMiniModeEl.addEventListener("change", () => {
   void saveSettingsPatch({ miniMode: setMiniModeEl.checked });
 });
@@ -1482,6 +1534,20 @@ async function init() {
   renderQuickPicks();
   state = await invoke<AppStateSnapshot>("get_state");
   renderSidebar();
+
+  if (state.settings.showSplash !== false) {
+    splashScreenEl.classList.remove("hidden");
+    setTimeout(() => splashScreenEl.classList.add("hidden"), 700);
+  }
+
+  if (!state.settings.quickStartDismissed) {
+    setTimeout(async () => {
+      if (!anyOverlayOpen()) {
+        modalQuickStartEl.classList.remove("hidden");
+        await setOverlayOpen(true);
+      }
+    }, 750);
+  }
 
   // Listen for native WebView2 accelerator shortcuts from focused child services.
   await listen<string>("trelli://shortcut", (event) => {

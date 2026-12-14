@@ -18,7 +18,8 @@ export interface ServiceInstance {
   dividerAfter: boolean;
 }
 
-export type IconPack = "glass" | "oled-neon" | "vivid" | "mono";
+export type IconPack = "glass" | "oled-neon" | "vivid" | "mono" | "brand-hq";
+export type UiMode = "dark" | "light";
 export type TileShape = "squircle" | "rounded" | "circle" | "sharp";
 export type GlassBlur = "off" | "subtle" | "full";
 export type TrayIconStyle = "glass" | "mono-white" | "neon-cyan" | "minimal-dot";
@@ -29,6 +30,10 @@ export type LayoutMode =
   | "horizontal-bottom";
 export type ThemeId =
   | "liquid-glass"
+  | "swiss-minimal"
+  | "neo-brutalist"
+  | "soft-clay"
+  | "cyber-oled"
   | "apple-light"
   | "oled"
   | "ocean"
@@ -44,6 +49,9 @@ export interface AppSettings {
   miniMode: boolean;
   layoutMode: LayoutMode;
   theme: ThemeId;
+  uiMode: UiMode;
+  showSplash: boolean;
+  quickStartDismissed: boolean;
   customAccent?: string | null;
   iconPack: IconPack;
   tileShape: TileShape;

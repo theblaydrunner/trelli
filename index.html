@@ -7,6 +7,19 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <!-- Quick Animated Neon Splash Screen (650ms, toggleable in Appearance) -->
+    <div id="splash-screen" class="splash-screen hidden" aria-hidden="true">
+      <div class="splash-core">
+        <div class="splash-mark">
+          <svg viewBox="0 0 64 64" width="68" height="68" fill="none">
+            <rect x="4" y="4" width="56" height="56" rx="16" fill="#070b14" stroke="#38bdf8" stroke-width="2" />
+            <path d="M18 22h28M32 22v22" stroke="#e0f2fe" stroke-width="5" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div class="splash-word">TRELLI</div>
+      </div>
+    </div>
+
     <div id="shell">
       <!-- Integrated Frosted-Glass Titlebar (optional via Settings) -->
       <header id="titlebar" class="titlebar" data-tauri-drag-region>
@@ -58,6 +71,12 @@
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
                 <path d="M21 3v5h-5" />
+              </svg>
+            </button>
+            <button id="btn-ui-mode" class="glass-icon-btn" title="Switch Light / Dark UI" aria-label="Switch Light or Dark UI">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
               </svg>
             </button>
             <button id="btn-dnd" class="glass-icon-btn" title="Notifications active (click to toggle DND)" aria-label="Toggle Do Not Disturb">
@@ -437,6 +456,17 @@
             <div class="settings-pane" data-pane="appearance">
               <h3>Appearance</h3>
 
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Interface Mode</div>
+                  <div class="setting-desc">Quickly switch Trelli's own shell between Dark and Light mode.</div>
+                </div>
+                <div class="segmented" id="set-ui-mode">
+                  <button type="button" data-mode="dark">Dark</button>
+                  <button type="button" data-mode="light">Light</button>
+                </div>
+              </div>
+
               <div class="setting-block">
                 <div class="setting-title">Workspace Layout</div>
                 <div class="setting-desc">Move your service bar anywhere — repositions all webviews instantly.</div>
@@ -461,20 +491,28 @@
               </div>
 
               <div class="setting-block">
-                <div class="setting-title">Theme</div>
-                <div class="setting-desc">Changes Trelli's glass chrome and surfaces. Your web apps keep their own look.</div>
+                <div class="setting-title">Design System Theme</div>
+                <div class="setting-desc">5 distinct styles (alternate fonts, borders &amp; surfaces) + classic palettes.</div>
                 <div class="theme-grid" id="set-theme">
                   <button type="button" class="theme-card" data-theme="liquid-glass">
                     <span class="theme-dot" style="background:linear-gradient(135deg,#0f172a,#38bdf8)"></span>
                     <span>Liquid Glass</span>
                   </button>
-                  <button type="button" class="theme-card" data-theme="apple-light">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#f8fafc,#007aff)"></span>
-                    <span>Apple Light</span>
+                  <button type="button" class="theme-card" data-theme="swiss-minimal">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#18181b,#fafafa)"></span>
+                    <span>Swiss Minimal</span>
                   </button>
-                  <button type="button" class="theme-card" data-theme="oled">
+                  <button type="button" class="theme-card" data-theme="neo-brutalist">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#111111,#facc15)"></span>
+                    <span>Neo-Brutalist</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="soft-clay">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#1f2233,#fb7185)"></span>
+                    <span>Soft Clay</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="cyber-oled">
                     <span class="theme-dot" style="background:linear-gradient(135deg,#000000,#22d3ee)"></span>
-                    <span>OLED Black</span>
+                    <span>Cyber OLED</span>
                   </button>
                   <button type="button" class="theme-card" data-theme="ocean">
                     <span class="theme-dot" style="background:linear-gradient(135deg,#07111e,#0ea5e9)"></span>
@@ -484,17 +522,9 @@
                     <span class="theme-dot" style="background:linear-gradient(135deg,#07140f,#34d399)"></span>
                     <span>Forest</span>
                   </button>
-                  <button type="button" class="theme-card" data-theme="lavender">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#100c1c,#a78bfa)"></span>
-                    <span>Lavender</span>
-                  </button>
                   <button type="button" class="theme-card" data-theme="sakura">
                     <span class="theme-dot" style="background:linear-gradient(135deg,#fdf2f6,#ec4899)"></span>
                     <span>Sakura</span>
-                  </button>
-                  <button type="button" class="theme-card" data-theme="paper">
-                    <span class="theme-dot" style="background:linear-gradient(135deg,#f8f6f2,#ea580c)"></span>
-                    <span>Paper</span>
                   </button>
                 </div>
               </div>
@@ -509,6 +539,11 @@
                 <div class="setting-title">Icon Pack</div>
                 <div class="setting-desc">Applies live to all 31 services across the rail and catalog.</div>
                 <div class="icon-pack-grid" id="set-icon-pack">
+                  <button type="button" class="pack-card" data-pack="brand-hq">
+                    <span class="pack-preview pack-prev-hq">HQ</span>
+                    <span class="pack-name">OG Brand HQ</span>
+                    <span class="pack-sub">Transparent brand</span>
+                  </button>
                   <button type="button" class="pack-card" data-pack="glass">
                     <span class="pack-preview pack-prev-glass">WA</span>
                     <span class="pack-name">Glass Prism</span>
@@ -628,6 +663,17 @@
 
               <div class="setting-row">
                 <div>
+                  <div class="setting-title">Animated neon splash screen</div>
+                  <div class="setting-desc">Show a quick (~0.6s) glowing Trelli logo animation when launching.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-show-splash" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
                   <div class="setting-title">Integrated glass titlebar</div>
                   <div class="setting-desc">Use Trelli's frosted top bar. Disable anytime to restore the native Windows titlebar.</div>
                 </div>
@@ -732,6 +778,7 @@
               <div class="storage-box">
                 <div class="section-label">Open Source &amp; Community</div>
                 <div class="backup-actions">
+                  <button id="btn-open-quickstart" class="ghost-btn">Open Quick Start Guide</button>
                   <button id="btn-open-github" class="ghost-btn">GitHub Repository</button>
                   <button id="btn-open-issues" class="ghost-btn">Report a Bug / Request Feature</button>
                 </div>
@@ -749,6 +796,49 @@
           <input id="quick-input" class="quick-input" type="text" placeholder="Jump to a service or run a command…" autocomplete="off" />
         </div>
         <div id="quick-results" class="quick-results"></div>
+      </div>
+    </div>
+
+    <!-- Quick Start Guide Modal -->
+    <div id="modal-quickstart" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="qs-title">
+      <div class="modal modal-medium" style="width:min(540px,92vw)">
+        <div class="modal-header">
+          <div>
+            <h2 id="qs-title">Welcome to Trelli</h2>
+            <p class="modal-subtitle">3 quick tips to get the most out of your local hub.</p>
+          </div>
+          <button class="close-btn" data-close="modal-quickstart" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="qs-step">
+            <span class="qs-num">1</span>
+            <div>
+              <strong>Add &amp; Group Your Apps</strong>
+              <p class="setting-desc">Click <code>+</code> (or <code>Ctrl+N</code>) to add WhatsApp, Messenger, Gmail, AI tools, or any URL. Add the same app twice for isolated multi-account logins.</p>
+            </div>
+          </div>
+          <div class="qs-step">
+            <span class="qs-num">2</span>
+            <div>
+              <strong>Keep RAM Ultra-Low</strong>
+              <p class="setting-desc">Middle-click any icon to put it to sleep immediately, or set idle auto-sleep timers in <em>Customize…</em>. Use <code>Ctrl+K</code> to jump anywhere fast.</p>
+            </div>
+          </div>
+          <div class="qs-step">
+            <span class="qs-num">3</span>
+            <div>
+              <strong>Make It Yours</strong>
+              <p class="setting-desc">Drag the sidebar edge to resize (drag all the way down to snap into Mini Mode), switch between 5 design-system themes, or flip Light/Dark mode in 1 click.</p>
+            </div>
+          </div>
+          <div class="modal-footer-split">
+            <label class="inline-check">
+              <input id="qs-never-again" type="checkbox" checked />
+              <span>Don't show this again</span>
+            </label>
+            <button id="btn-qs-done" class="primary-btn">Get Started</button>
+          </div>
+        </div>
       </div>
     </div>
 

@@ -2,6 +2,13 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.9.3] - 2026-12-15
+### Added
+- **5 Distinct Design-System Themes (`uupm.cc` + `designer-skills`):** *Liquid Glass*, *Swiss Minimal*, *Neo-Brutalist*, *Soft Clay*, and *Cyber OLED* — each with distinct font stacks, borders, shadows, and surface geometry (plus classic palettes).
+- **1-Click Light / Dark Mode Toggle:** Sidebar sun/moon toggle and *Appearance → Interface Mode* switch that adapts every design system cleanly between Dark and Light.
+- **OG Brand HQ Icon Pack:** 5th Icon Pack with crisp, transparent-background official-style multi-tone vector brand logos (100% offline, zero pixelation at any scale).
+- **Animated Neon Splash Screen & Quick Start Guide:** Quick (~0.65s) glowing Trelli logo startup animation (toggleable) and a 3-step interactive onboarding walkthrough with *"Don't show again"*.
+
 ## [0.9.0] - 2026-12-15
 ### Added
 - **Mic, Camera & Call Notifications (`PermissionRequested`):** Native WebView2 permission handler automatically granting microphone, camera, notifications, and clipboard access for WhatsApp, Messenger, Discord & Teams voice/video calls (toggleable in *Settings → General*).
