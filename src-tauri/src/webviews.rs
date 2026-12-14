@@ -1,7 +1,13 @@
 use crate::config::{profile_dir, ServiceInstance};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 use url::Url;
+
+#[derive(Debug, Clone, Copy)]
+pub struct LayoutMetrics {
+    pub sidebar_width: f64,
+    pub titlebar_height: f64,
+}
 
 pub fn service_label(service_id: &str) -> String {
     format!("svc-{service_id}")
@@ -26,17 +32,24 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
         return true;
     }
 
-    // Companion domain pairs (e.g. Messenger <-> Facebook/Meta, WhatsApp <-> Meta/WhatsApp.net)
+    // Companion domain pairs (Meta / Google / Microsoft / Seller ecosystems)
     if (service_base_domain == "messenger.com"
         && (lower.ends_with("facebook.com") || lower.ends_with("meta.com")))
         || (service_base_domain == "whatsapp.com" && lower.ends_with("whatsapp.net"))
         || (service_base_domain == "instagram.com"
             && (lower.ends_with("facebook.com") || lower.ends_with("meta.com")))
+        || (service_base_domain == "facebook.com"
+            && (lower.ends_with("meta.com") || lower.ends_with("messenger.com")))
+        || (service_base_domain == "outlook.com"
+            && (lower.ends_with("live.com") || lower.ends_with("microsoft.com")))
+        || (service_base_domain == "microsoft.com"
+            && (lower.ends_with("live.com")
+                || lower.ends_with("microsoftonline.com")
+                || lower.ends_with("office.com")))
     {
         return true;
     }
 
-    // Standard SSO / OAuth identity providers
     const AUTH_SUFFIXES: &[&str] = &[
         "accounts.google.com",
         "accounts.youtube.com",
@@ -71,7 +84,7 @@ fn should_keep_in_webview(url: &Url, service_base_domain: &str) -> bool {
 
 pub fn content_bounds(
     app: &AppHandle,
-    sidebar_width: f64,
+    layout: LayoutMetrics,
 ) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
     let window = app
         .get_window("main")
@@ -86,19 +99,78 @@ pub fn content_bounds(
     let logical_w = (physical_size.width as f64) / scale;
     let logical_h = (physical_size.height as f64) / scale;
 
-    let pos = LogicalPosition::new(sidebar_width, 0.0);
-    let size = LogicalSize::new((logical_w - sidebar_width).max(1.0), logical_h.max(1.0));
+    let pos = LogicalPosition::new(layout.sidebar_width, layout.titlebar_height);
+    let size = LogicalSize::new(
+        (logical_w - layout.sidebar_width).max(1.0),
+        (logical_h - layout.titlebar_height).max(1.0),
+    );
     Ok((pos, size))
 }
+
+#[cfg(windows)]
+fn attach_shortcut_hook(webview: &tauri::Webview, app: AppHandle) {
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_MENU, VK_OEM_COMMA, VK_SHIFT,
+    };
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        let mut token = 0i64;
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+
+            let mut kind = Default::default();
+            if args.KeyEventKind(&mut kind).is_err() || kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                return Ok(());
+            }
+
+            let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+            let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            if !ctrl_down || alt_down || shift_down {
+                return Ok(());
+            }
+
+            let mut vk = 0u32;
+            if args.VirtualKey(&mut vk).is_err() {
+                return Ok(());
+            }
+
+            let shortcut: Option<String> = match vk {
+                0x31..=0x39 => Some(format!("switch:{}", vk - 0x31)),
+                0x52 => Some("reload".to_string()),          // Ctrl+R
+                0x4E => Some("add".to_string()),             // Ctrl+N
+                v if v == VK_OEM_COMMA.0 as u32 => Some("settings".to_string()), // Ctrl+,
+                _ => None,
+            };
+
+            if let Some(action) = shortcut {
+                let _ = app.emit("trelli://shortcut", action);
+                let _ = args.SetHandled(true);
+            }
+
+            Ok(())
+        }));
+        let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+    });
+}
+
+#[cfg(not(windows))]
+fn attach_shortcut_hook(_webview: &tauri::Webview, _app: AppHandle) {}
 
 pub fn ensure_service_webview(
     app: &AppHandle,
     service: &ServiceInstance,
-    sidebar_width: f64,
+    layout: LayoutMetrics,
+    open_external_in_browser: bool,
     visible: bool,
 ) -> Result<(), String> {
     let label = service_label(&service.id);
-    let (pos, size) = content_bounds(app, sidebar_width)?;
+    let (pos, size) = content_bounds(app, layout)?;
 
     if let Some(existing) = app.get_webview(&label) {
         let _ = existing.set_position(pos);
@@ -114,10 +186,7 @@ pub fn ensure_service_webview(
 
     let parsed_url =
         Url::parse(&service.url).map_err(|e| format!("Invalid URL '{}': {e}", service.url))?;
-    let service_base = parsed_url
-        .host_str()
-        .map(base_domain)
-        .unwrap_or_default();
+    let service_base = parsed_url.host_str().map(base_domain).unwrap_or_default();
 
     let data_dir = profile_dir(app, &service.id)?;
     let window = app
@@ -131,7 +200,7 @@ pub fn ensure_service_webview(
         .data_directory(data_dir)
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
-            if should_keep_in_webview(url, &nav_base) {
+            if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
                 true
             } else {
                 let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
@@ -139,7 +208,6 @@ pub fn ensure_service_webview(
             }
         })
         .on_new_window(move |url, _features| {
-            // Allow OAuth popups in-app; send regular external links to default Windows browser.
             let is_auth_popup = url
                 .host_str()
                 .map(|h| {
@@ -151,7 +219,7 @@ pub fn ensure_service_webview(
                 })
                 .unwrap_or(false);
 
-            if is_auth_popup {
+            if is_auth_popup || !open_external_in_browser {
                 NewWindowResponse::Allow
             } else {
                 let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
@@ -162,6 +230,8 @@ pub fn ensure_service_webview(
     let webview = window
         .add_child(builder, pos, size)
         .map_err(|e| format!("Failed to create child webview for '{}': {e}", service.name))?;
+
+    attach_shortcut_hook(&webview, app.clone());
 
     if visible {
         let _ = webview.show();
@@ -178,9 +248,10 @@ pub fn sync_visibility(
     services: &[ServiceInstance],
     active_service_id: Option<&str>,
     overlay_open: bool,
-    sidebar_width: f64,
+    layout: LayoutMetrics,
+    open_external_in_browser: bool,
 ) {
-    let bounds = content_bounds(app, sidebar_width).ok();
+    let bounds = content_bounds(app, layout).ok();
 
     for svc in services {
         let label = service_label(&svc.id);
@@ -198,13 +269,13 @@ pub fn sync_visibility(
                 let _ = wv.hide();
             }
         } else if is_active {
-            let _ = ensure_service_webview(app, svc, sidebar_width, true);
+            let _ = ensure_service_webview(app, svc, layout, open_external_in_browser, true);
         }
     }
 }
 
-pub fn resize_all(app: &AppHandle, services: &[ServiceInstance], sidebar_width: f64) {
-    let Ok((pos, size)) = content_bounds(app, sidebar_width) else {
+pub fn resize_all(app: &AppHandle, services: &[ServiceInstance], layout: LayoutMetrics) {
+    let Ok((pos, size)) = content_bounds(app, layout) else {
         return;
     };
 
@@ -225,7 +296,32 @@ pub fn close_service_webview(app: &AppHandle, service_id: &str) {
 pub fn reload_service_webview(app: &AppHandle, service_id: &str) -> Result<(), String> {
     let label = service_label(service_id);
     if let Some(wv) = app.get_webview(&label) {
-        wv.reload().map_err(|e| format!("Failed to reload webview: {e}"))?;
+        wv.reload()
+            .map_err(|e| format!("Failed to reload webview: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_domain_extracts_root() {
+        assert_eq!(base_domain("web.whatsapp.com"), "whatsapp.com");
+        assert_eq!(base_domain("messages.google.com"), "google.com");
+        assert_eq!(base_domain("localhost"), "localhost");
+    }
+
+    #[test]
+    fn external_link_policy_keeps_same_domain_and_auth() {
+        let wa = Url::parse("https://web.whatsapp.com/send").unwrap();
+        assert!(should_keep_in_webview(&wa, "whatsapp.com"));
+
+        let google_auth = Url::parse("https://accounts.google.com/signin").unwrap();
+        assert!(should_keep_in_webview(&google_auth, "slack.com"));
+
+        let external = Url::parse("https://news.ycombinator.com/item?id=1").unwrap();
+        assert!(!should_keep_in_webview(&external, "whatsapp.com"));
+    }
 }

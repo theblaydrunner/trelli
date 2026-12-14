@@ -1,13 +1,16 @@
 mod config;
 mod webviews;
 
-use config::{load_config, profile_dir, save_config, AppConfig, ServiceInstance};
+use config::{
+    data_root, load_config, profile_dir, save_config, AppConfig, AppSettings, ServiceInstance,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use url::Url;
 use uuid::Uuid;
+use webviews::LayoutMetrics;
 
 struct AppStateInner {
     config: AppConfig,
@@ -21,15 +24,29 @@ struct AppState(Mutex<AppStateInner>);
 struct AppStateSnapshot {
     services: Vec<ServiceInstance>,
     active_service_id: Option<String>,
-    sidebar_width: f64,
+    settings: AppSettings,
+    data_dir: String,
+    version: String,
 }
 
 impl AppStateInner {
-    fn snapshot(&self) -> AppStateSnapshot {
+    fn layout(&self) -> LayoutMetrics {
+        LayoutMetrics {
+            sidebar_width: self.config.settings.sidebar_width,
+            titlebar_height: self.config.titlebar_height(),
+        }
+    }
+
+    fn snapshot(&self, app: &AppHandle) -> AppStateSnapshot {
+        let data_dir = data_root(app)
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
         AppStateSnapshot {
             services: self.config.services.clone(),
             active_service_id: self.config.active_service_id.clone(),
-            sidebar_width: self.config.sidebar_width,
+            settings: self.config.settings.clone(),
+            data_dir,
+            version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }
 }
@@ -42,16 +59,26 @@ struct AddServicePayload {
     url: String,
     icon_color: String,
     icon_label: String,
+    emoji_tag: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateServicePayload {
+    id: String,
+    name: String,
+    icon_color: String,
+    emoji_tag: Option<String>,
 }
 
 #[tauri::command]
-fn get_state(state: State<'_, AppState>) -> AppStateSnapshot {
+fn get_state(app: AppHandle, state: State<'_, AppState>) -> AppStateSnapshot {
     let inner = state.0.lock().expect("state lock poisoned");
-    inner.snapshot()
+    inner.snapshot(&app)
 }
 
 #[tauri::command]
-fn add_service(
+async fn add_service(
     app: AppHandle,
     state: State<'_, AppState>,
     payload: AddServicePayload,
@@ -73,9 +100,10 @@ fn add_service(
         url: normalized_url,
         icon_color: payload.icon_color,
         icon_label: payload.icon_label,
+        emoji_tag: payload.emoji_tag.filter(|s| !s.trim().is_empty()),
     };
 
-    let (services, active_id, sidebar_width, snapshot) = {
+    let (services, active_id, layout, open_ext, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         inner.config.services.push(service.clone());
         inner.config.active_service_id = Some(service.id.clone());
@@ -84,24 +112,25 @@ fn add_service(
         (
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
-            inner.config.sidebar_width,
-            inner.snapshot(),
+            inner.layout(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(&app),
         )
     };
 
-    webviews::ensure_service_webview(&app, &service, sidebar_width, true)?;
-    webviews::sync_visibility(&app, &services, active_id.as_deref(), false, sidebar_width);
+    webviews::ensure_service_webview(&app, &service, layout, open_ext, true)?;
+    webviews::sync_visibility(&app, &services, active_id.as_deref(), false, layout, open_ext);
 
     Ok(snapshot)
 }
 
 #[tauri::command]
-fn switch_service(
+async fn switch_service(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppStateSnapshot, String> {
-    let (services, active_id, overlay_open, sidebar_width, snapshot) = {
+    let (services, active_id, overlay_open, layout, open_ext, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         if !inner.config.services.iter().any(|s| s.id == id) {
             return Err("Service not found".into());
@@ -113,8 +142,9 @@ fn switch_service(
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
             inner.overlay_open,
-            inner.config.sidebar_width,
-            inner.snapshot(),
+            inner.layout(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(&app),
         )
     };
 
@@ -123,20 +153,20 @@ fn switch_service(
         &services,
         active_id.as_deref(),
         overlay_open,
-        sidebar_width,
+        layout,
+        open_ext,
     );
 
     Ok(snapshot)
 }
 
 #[tauri::command]
-fn rename_service(
+fn update_service(
     app: AppHandle,
     state: State<'_, AppState>,
-    id: String,
-    name: String,
+    payload: UpdateServicePayload,
 ) -> Result<AppStateSnapshot, String> {
-    let trimmed = name.trim();
+    let trimmed = payload.name.trim();
     if trimmed.is_empty() {
         return Err("Name cannot be empty".into());
     }
@@ -146,39 +176,66 @@ fn rename_service(
         .config
         .services
         .iter_mut()
-        .find(|s| s.id == id)
+        .find(|s| s.id == payload.id)
         .ok_or_else(|| "Service not found".to_string())?;
     svc.name = trimmed.to_string();
+    svc.icon_color = payload.icon_color;
+    svc.emoji_tag = payload.emoji_tag.filter(|s| !s.trim().is_empty());
     save_config(&app, &inner.config)?;
-    Ok(inner.snapshot())
+    Ok(inner.snapshot(&app))
 }
 
 #[tauri::command]
-fn remove_service(
+fn reorder_services(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ordered_ids: Vec<String>,
+) -> Result<AppStateSnapshot, String> {
+    let mut inner = state.0.lock().expect("state lock poisoned");
+    let mut reordered = Vec::with_capacity(inner.config.services.len());
+
+    for id in &ordered_ids {
+        if let Some(svc) = inner.config.services.iter().find(|s| &s.id == id) {
+            reordered.push(svc.clone());
+        }
+    }
+    // Preserve any service not in ordered_ids just in case.
+    for svc in &inner.config.services {
+        if !reordered.iter().any(|r| r.id == svc.id) {
+            reordered.push(svc.clone());
+        }
+    }
+
+    inner.config.services = reordered;
+    save_config(&app, &inner.config)?;
+    Ok(inner.snapshot(&app))
+}
+
+#[tauri::command]
+async fn remove_service(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppStateSnapshot, String> {
     webviews::close_service_webview(&app, &id);
 
-    let (services, active_id, overlay_open, sidebar_width, snapshot) = {
+    let (services, active_id, overlay_open, layout, open_ext, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         inner.config.services.retain(|s| s.id != id);
         if inner.config.active_service_id.as_deref() == Some(id.as_str()) {
-            inner.config.active_service_id =
-                inner.config.services.first().map(|s| s.id.clone());
+            inner.config.active_service_id = inner.config.services.first().map(|s| s.id.clone());
         }
         save_config(&app, &inner.config)?;
         (
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
             inner.overlay_open,
-            inner.config.sidebar_width,
-            inner.snapshot(),
+            inner.layout(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(&app),
         )
     };
 
-    // Best-effort cleanup of the isolated profile folder.
     if let Ok(dir) = profile_dir(&app, &id) {
         let _ = fs::remove_dir_all(dir);
     }
@@ -188,14 +245,15 @@ fn remove_service(
         &services,
         active_id.as_deref(),
         overlay_open,
-        sidebar_width,
+        layout,
+        open_ext,
     );
 
     Ok(snapshot)
 }
 
 #[tauri::command]
-fn reload_service(
+async fn reload_service(
     app: AppHandle,
     state: State<'_, AppState>,
     id: Option<String>,
@@ -212,23 +270,65 @@ fn reload_service(
 }
 
 #[tauri::command]
-fn set_overlay_open(
+async fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut settings: AppSettings,
+) -> Result<AppStateSnapshot, String> {
+    settings.sidebar_width = settings.sidebar_width.clamp(52.0, 88.0);
+
+    let (services, layout, custom_titlebar, snapshot) = {
+        let mut inner = state.0.lock().expect("state lock poisoned");
+        inner.config.settings = settings;
+        save_config(&app, &inner.config)?;
+        (
+            inner.config.services.clone(),
+            inner.layout(),
+            inner.config.settings.custom_titlebar,
+            inner.snapshot(&app),
+        )
+    };
+
+    if let Some(win) = app.get_window("main") {
+        let _ = win.set_decorations(!custom_titlebar);
+    }
+    webviews::resize_all(&app, &services, layout);
+
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn set_overlay_open(
     app: AppHandle,
     state: State<'_, AppState>,
     open: bool,
 ) -> Result<(), String> {
-    let (services, active_id, sidebar_width) = {
+    let (services, active_id, layout, open_ext) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         inner.overlay_open = open;
         (
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
-            inner.config.sidebar_width,
+            inner.layout(),
+            inner.config.settings.open_external_in_browser,
         )
     };
 
-    webviews::sync_visibility(&app, &services, active_id.as_deref(), open, sidebar_width);
+    webviews::sync_visibility(&app, &services, active_id.as_deref(), open, layout, open_ext);
     Ok(())
+}
+
+#[tauri::command]
+fn open_data_folder(app: AppHandle) -> Result<(), String> {
+    let dir = data_root(&app)?;
+    tauri_plugin_opener::open_path(dir, None::<&str>)
+        .map_err(|e| format!("Failed to open data folder: {e}"))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|e| format!("Failed to open URL: {e}"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -248,32 +348,39 @@ pub fn run() {
 
             let services = config.services.clone();
             let active_id = config.active_service_id.clone();
-            let sidebar_width = config.sidebar_width;
+            let open_ext = config.settings.open_external_in_browser;
+            let custom_titlebar = config.settings.custom_titlebar;
+            let layout = LayoutMetrics {
+                sidebar_width: config.settings.sidebar_width,
+                titlebar_height: config.titlebar_height(),
+            };
 
             app.manage(AppState(Mutex::new(AppStateInner {
                 config,
                 overlay_open: false,
             })));
 
-            // Spawn all configured services so they stay active by default.
-            for svc in &services {
-                let is_active = active_id.as_deref() == Some(svc.id.as_str());
-                let _ = webviews::ensure_service_webview(&handle, svc, sidebar_width, is_active);
-            }
-
             if let Some(main_win) = app.get_window("main") {
+                let _ = main_win.set_decorations(!custom_titlebar);
+
                 let resize_handle = handle.clone();
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                         let state = resize_handle.state::<AppState>();
-                        let (svcs, width) = {
+                        let (svcs, metrics) = {
                             let inner = state.0.lock().expect("state lock poisoned");
-                            (inner.config.services.clone(), inner.config.sidebar_width)
+                            (inner.config.services.clone(), inner.layout())
                         };
-                        webviews::resize_all(&resize_handle, &svcs, width);
+                        webviews::resize_all(&resize_handle, &svcs, metrics);
                     }
                     _ => {}
                 });
+            }
+
+            // Spawn all configured services so they stay active by default.
+            for svc in &services {
+                let is_active = active_id.as_deref() == Some(svc.id.as_str());
+                let _ = webviews::ensure_service_webview(&handle, svc, layout, open_ext, is_active);
             }
 
             Ok(())
@@ -282,10 +389,14 @@ pub fn run() {
             get_state,
             add_service,
             switch_service,
-            rename_service,
+            update_service,
+            reorder_services,
             remove_service,
             reload_service,
+            update_settings,
             set_overlay_open,
+            open_data_folder,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Trelli");

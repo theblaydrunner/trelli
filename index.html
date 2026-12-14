@@ -7,97 +7,322 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app">
-      <aside id="sidebar" aria-label="Services">
-        <div class="sidebar-top">
-          <div class="brand" title="Trelli">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="5" fill="url(#trelli-grad)" />
-              <path d="M7.5 8.5h9M12 8.5v7.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" />
+    <div id="shell">
+      <!-- Integrated Frosted-Glass Titlebar (optional via Settings) -->
+      <header id="titlebar" class="titlebar" data-tauri-drag-region>
+        <div class="titlebar-left" data-tauri-drag-region>
+          <span class="titlebar-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+              <rect x="2" y="2" width="20" height="20" rx="6" fill="url(#t-glass)" stroke="rgba(224,242,254,0.38)" stroke-width="1" />
+              <path d="M6.8 8.2h10.4M12 8.2v8.4" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round" />
               <defs>
-                <linearGradient id="trelli-grad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#6366f1" />
-                  <stop offset="1" stop-color="#06b6d4" />
+                <linearGradient id="t-glass" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#38bdf8" stop-opacity="0.32" />
+                  <stop offset="1" stop-color="#0f172a" stop-opacity="0.92" />
                 </linearGradient>
               </defs>
             </svg>
-          </div>
+          </span>
+          <span class="titlebar-brand" data-tauri-drag-region>Trelli</span>
+          <span id="titlebar-active-pill" class="titlebar-pill hidden" data-tauri-drag-region>
+            <span id="titlebar-active-dot" class="pill-dot"></span>
+            <span id="titlebar-active-name"></span>
+          </span>
         </div>
 
-        <nav id="service-list" class="service-list" aria-label="Added services"></nav>
-
-        <div class="sidebar-bottom">
-          <button id="btn-add-service" class="icon-btn add-btn" title="Add a service (Ctrl+N)" aria-label="Add a service">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+        <div class="titlebar-controls">
+          <button id="tb-min" class="tb-btn" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 12 12" width="11" height="11"><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.2" /></svg>
           </button>
-          <button id="btn-reload" class="icon-btn" title="Reload active service (Ctrl+R)" aria-label="Reload active service">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
-              <path d="M21 3v5h-5" />
-            </svg>
+          <button id="tb-max" class="tb-btn" title="Maximize" aria-label="Maximize">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none"><rect x="2" y="2" width="8" height="8" rx="1.2" stroke="currentColor" stroke-width="1.2" /></svg>
+          </button>
+          <button id="tb-close" class="tb-btn tb-close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
           </button>
         </div>
-      </aside>
+      </header>
 
-      <main id="stage">
-        <div id="empty-state" class="empty-state">
-          <div class="empty-card">
-            <div class="empty-logo">
-              <svg viewBox="0 0 48 48" width="48" height="48" fill="none">
-                <rect x="4" y="4" width="40" height="40" rx="12" fill="url(#trelli-empty-grad)" />
-                <path d="M14 17h20M24 17v15" stroke="#fff" stroke-width="4.2" stroke-linecap="round" />
-                <defs>
-                  <linearGradient id="trelli-empty-grad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-                    <stop stop-color="#6366f1" />
-                    <stop offset="1" stop-color="#06b6d4" />
-                  </linearGradient>
-                </defs>
+      <div id="workspace">
+        <aside id="sidebar" aria-label="Services">
+          <nav id="service-list" class="service-list" aria-label="Added services"></nav>
+
+          <div class="sidebar-bottom">
+            <button id="btn-add-service" class="glass-icon-btn" title="Add a service (Ctrl+N)" aria-label="Add a service">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M12 5v14M5 12h14" />
               </svg>
-            </div>
-            <h1>Welcome to Trelli</h1>
-            <p>Ultra-lightweight, 100% local desktop hub. Add your messengers and web apps — each gets its own isolated profile.</p>
-            <div class="quick-picks" id="quick-picks"></div>
-            <button id="btn-empty-add" class="primary-btn">Browse &amp; Add Service</button>
+            </button>
+            <button id="btn-reload" class="glass-icon-btn" title="Reload active service (Ctrl+R)" aria-label="Reload active service">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+            </button>
+            <button id="btn-settings" class="glass-icon-btn" title="Settings (Ctrl+,)" aria-label="Settings">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
           </div>
-        </div>
-      </main>
+        </aside>
+
+        <main id="stage">
+          <div id="empty-state" class="empty-state">
+            <div class="empty-glass-card">
+              <div class="empty-emblem">
+                <svg viewBox="0 0 56 56" width="52" height="52" fill="none">
+                  <rect x="3" y="3" width="50" height="50" rx="15" fill="url(#empty-t-glass)" stroke="rgba(224,242,254,0.34)" stroke-width="1.2" />
+                  <path d="M16 20h24M28 20v18" stroke="#f0f9ff" stroke-width="4.2" stroke-linecap="round" />
+                  <defs>
+                    <linearGradient id="empty-t-glass" x1="3" y1="3" x2="53" y2="53" gradientUnits="userSpaceOnUse">
+                      <stop stop-color="#38bdf8" stop-opacity="0.34" />
+                      <stop offset="1" stop-color="#0f172a" stop-opacity="0.88" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+              </div>
+              <div class="empty-kicker">LOCAL · NATIVE WEBVIEW2 · ZERO ELECTRON</div>
+              <h1>Your calm, glass workspace.</h1>
+              <p>Bring WhatsApp, Messenger, Google Messages, AI tools, and work apps into one ultra-lightweight window — each with its own isolated local session.</p>
+              <div class="quick-picks" id="quick-picks"></div>
+              <button id="btn-empty-add" class="primary-btn">Explore 30+ Services</button>
+            </div>
+          </div>
+        </main>
+      </div>
     </div>
 
     <!-- Add Service Modal -->
-    <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <div class="modal">
+    <div id="modal-add" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+      <div class="modal modal-wide">
         <div class="modal-header">
-          <h2 id="modal-title">Add a Service</h2>
-          <button id="btn-close-modal" class="close-btn" aria-label="Close">&times;</button>
+          <div>
+            <h2 id="add-modal-title">Add a Service</h2>
+            <p class="modal-subtitle">Every instance runs in an isolated local profile — add the same app as many times as you need.</p>
+          </div>
+          <button class="close-btn" data-close="modal-add" aria-label="Close">&times;</button>
         </div>
 
         <div class="modal-body">
-          <input id="service-search" class="search-input" type="text" placeholder="Search services (WhatsApp, Messenger, Google Messages...)" autocomplete="off" />
+          <input id="service-search" class="text-input" type="text" placeholder="Search 30+ services (WhatsApp, Gmail, ChatGPT, Shopee...)" autocomplete="off" />
+          <div id="catalog-sections" class="catalog-sections"></div>
 
-          <div id="catalog-grid" class="catalog-grid"></div>
-
-          <div class="divider"><span>Or add any custom website</span></div>
+          <div class="divider"><span>Or connect any web app</span></div>
 
           <form id="custom-service-form" class="custom-form">
             <div class="form-row">
-              <input id="custom-name" type="text" placeholder="Name (e.g. Work WhatsApp)" required />
-              <input id="custom-url" type="url" placeholder="https://example.com" required />
-              <button type="submit" class="primary-btn">Add</button>
+              <input id="custom-name" class="text-input" type="text" placeholder="Name (e.g. Internal Portal)" required />
+              <input id="custom-url" class="text-input" type="url" placeholder="https://example.com" required />
+              <button type="submit" class="primary-btn">Add App</button>
             </div>
           </form>
         </div>
       </div>
     </div>
 
-    <!-- Context Menu for Sidebar Items -->
-    <div id="context-menu" class="context-menu hidden" role="menu">
-      <button data-action="reload" role="menuitem">Reload service</button>
-      <button data-action="rename" role="menuitem">Rename</button>
-      <div class="context-sep"></div>
-      <button data-action="remove" class="danger" role="menuitem">Remove service</button>
+    <!-- Per-Service Settings Modal -->
+    <div id="modal-service" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="svc-modal-title">
+      <div class="modal modal-medium">
+        <div class="modal-header">
+          <div class="svc-header-preview">
+            <div id="svc-preview-tile" class="svc-preview-tile"></div>
+            <div>
+              <h2 id="svc-modal-title">Service</h2>
+              <p id="svc-modal-status" class="svc-status"><span class="status-dot"></span><span>Running</span></p>
+            </div>
+          </div>
+          <button class="close-btn" data-close="modal-service" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="modal-body">
+          <section class="panel-group">
+            <div class="section-label">Identity</div>
+            <div class="field-row-split">
+              <div class="field">
+                <label for="svc-edit-name">Display name</label>
+                <input id="svc-edit-name" class="text-input" type="text" maxlength="40" />
+              </div>
+              <div class="field field-tag">
+                <label>Tag</label>
+                <div id="svc-selected-tag" class="selected-tag-box">—</div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Account tag <span class="muted">(separates multiple accounts at a glance)</span></label>
+              <div id="emoji-picker" class="emoji-grid"></div>
+            </div>
+
+            <div class="field">
+              <label>Glass accent tint</label>
+              <div id="color-picker" class="swatch-row"></div>
+            </div>
+          </section>
+
+          <div class="modal-footer-split">
+            <div class="footer-left">
+              <button id="svc-btn-reload" class="ghost-btn">Reload</button>
+              <button id="svc-btn-remove" class="danger-btn">Remove</button>
+            </div>
+            <button id="svc-btn-save" class="primary-btn">Save Changes</button>
+          </div>
+        </div>
+      </div>
     </div>
+
+    <!-- Robust App Settings Modal -->
+    <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal modal-settings">
+        <div class="modal-header">
+          <div>
+            <h2 id="settings-modal-title">Settings</h2>
+            <p class="modal-subtitle">Tune Trelli's chrome, behavior, and local storage.</p>
+          </div>
+          <button class="close-btn" data-close="modal-settings" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="settings-shell">
+          <nav class="settings-nav" aria-label="Settings sections">
+            <button class="settings-tab active" data-tab="window">Window &amp; Chrome</button>
+            <button class="settings-tab" data-tab="general">General</button>
+            <button class="settings-tab" data-tab="services">Services</button>
+            <button class="settings-tab" data-tab="storage">Storage &amp; Data</button>
+            <button class="settings-tab" data-tab="shortcuts">Shortcuts &amp; About</button>
+          </nav>
+
+          <div class="settings-content">
+            <div class="settings-pane active" data-pane="window">
+              <h3>Window &amp; Chrome</h3>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Integrated glass titlebar</div>
+                  <div class="setting-desc">Use Trelli's frosted top bar. Disable anytime to restore the native Windows titlebar.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-custom-titlebar" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Rail width</div>
+                  <div class="setting-desc">Adjust the frosted sidebar rail density.</div>
+                </div>
+                <div class="segmented" id="set-sidebar-width">
+                  <button type="button" data-width="56">Compact</button>
+                  <button type="button" data-width="64">Default</button>
+                  <button type="button" data-width="76">Wide</button>
+                </div>
+              </div>
+
+              <div class="setting-block">
+                <div class="setting-title">Icon Pack</div>
+                <div class="setting-desc">Applies live to all 30+ services across the sidebar and catalog.</div>
+                <div class="icon-pack-grid" id="set-icon-pack">
+                  <button type="button" class="pack-card" data-pack="glass">
+                    <span class="pack-preview pack-prev-glass">WA</span>
+                    <span class="pack-name">Glass Prism</span>
+                    <span class="pack-sub">Frosted translucent</span>
+                  </button>
+                  <button type="button" class="pack-card" data-pack="oled-neon">
+                    <span class="pack-preview pack-prev-neon">WA</span>
+                    <span class="pack-name">OLED Neon</span>
+                    <span class="pack-sub">Pitch black + glow</span>
+                  </button>
+                  <button type="button" class="pack-card" data-pack="vivid">
+                    <span class="pack-preview pack-prev-vivid">WA</span>
+                    <span class="pack-name">Solid Vivid</span>
+                    <span class="pack-sub">High-contrast fill</span>
+                  </button>
+                  <button type="button" class="pack-card" data-pack="mono">
+                    <span class="pack-preview pack-prev-mono">WA</span>
+                    <span class="pack-name">Minimal Mono</span>
+                    <span class="pack-sub">Stealth monochrome</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="coming-card">
+                <strong>Coming in v0.3.0:</strong> Moddable layouts (Vertical Right, Horizontal Top Tabs, Auto-Hide) and full Theme Engine (Liquid Glass Light/Dark, OLED, Ocean, Forest, Sakura, Paper).
+              </div>
+            </div>
+
+            <div class="settings-pane" data-pane="general">
+              <h3>General</h3>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Open external links in default browser</div>
+                  <div class="setting-desc">Routes external links to your Windows browser while keeping OAuth logins inside the app.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-open-external" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Show keyboard shortcut hints</div>
+                  <div class="setting-desc">Include <code>Ctrl+1..9</code> hints in sidebar tooltips.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-shortcut-hints" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Confirm before removing a service</div>
+                  <div class="setting-desc">Prompt before deleting a service and its isolated local profile folder.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-confirm-remove" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-pane" data-pane="services">
+              <h3>Manage Services</h3>
+              <p class="pane-intro">Drag icons in the glass rail to reorder, or customize any service below.</p>
+              <div id="settings-service-list" class="settings-service-list"></div>
+            </div>
+
+            <div class="settings-pane" data-pane="storage">
+              <h3>Storage &amp; Privacy</h3>
+              <p class="pane-intro">100% local &amp; private. Zero accounts, zero telemetry. Every service profile lives locally on your PC.</p>
+              <div class="storage-box">
+                <div class="section-label">Local Data Directory</div>
+                <code id="storage-path" class="path-code"></code>
+                <button id="btn-open-data-dir" class="ghost-btn">Open in File Explorer</button>
+              </div>
+            </div>
+
+            <div class="settings-pane" data-pane="shortcuts">
+              <h3>Keyboard Shortcuts</h3>
+              <div class="shortcut-list">
+                <div class="shortcut-row"><span>Switch to service 1–9</span><kbd>Ctrl + 1..9</kbd></div>
+                <div class="shortcut-row"><span>Reload active service</span><kbd>Ctrl + R</kbd></div>
+                <div class="shortcut-row"><span>Add a new service</span><kbd>Ctrl + N</kbd></div>
+                <div class="shortcut-row"><span>Open Settings</span><kbd>Ctrl + ,</kbd></div>
+                <div class="shortcut-row"><span>Close modal or menu</span><kbd>Esc</kbd></div>
+              </div>
+              <div class="about-box">
+                <div><strong>Trelli</strong> <span id="about-version" class="muted"></span></div>
+                <div class="muted">Open-source (MIT) · Rust + Tauri v2 + Windows WebView2</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dynamic Context-Aware Right-Click Menu -->
+    <div id="context-menu" class="context-menu hidden" role="menu"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

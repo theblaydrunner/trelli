@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_SIDEBAR_WIDTH: f64 = 64.0;
+pub const CUSTOM_TITLEBAR_HEIGHT: f64 = 36.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,27 +15,67 @@ pub struct ServiceInstance {
     pub url: String,
     pub icon_color: String,
     pub icon_label: String,
+    #[serde(default)]
+    pub emoji_tag: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AppConfig {
-    pub services: Vec<ServiceInstance>,
-    pub active_service_id: Option<String>,
+pub struct AppSettings {
+    #[serde(default = "default_true")]
+    pub custom_titlebar: bool,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f64,
+    #[serde(default = "default_icon_pack")]
+    pub icon_pack: String,
+    #[serde(default = "default_true")]
+    pub open_external_in_browser: bool,
+    #[serde(default = "default_true")]
+    pub show_shortcut_hints: bool,
+    #[serde(default = "default_true")]
+    pub confirm_before_remove: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_sidebar_width() -> f64 {
     DEFAULT_SIDEBAR_WIDTH
 }
 
-impl Default for AppConfig {
+fn default_icon_pack() -> String {
+    "glass".to_string()
+}
+
+impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            services: Vec::new(),
-            active_service_id: None,
+            custom_titlebar: true,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            icon_pack: default_icon_pack(),
+            open_external_in_browser: true,
+            show_shortcut_hints: true,
+            confirm_before_remove: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    pub services: Vec<ServiceInstance>,
+    pub active_service_id: Option<String>,
+    #[serde(default)]
+    pub settings: AppSettings,
+}
+
+impl AppConfig {
+    pub fn titlebar_height(&self) -> f64 {
+        if self.settings.custom_titlebar {
+            CUSTOM_TITLEBAR_HEIGHT
+        } else {
+            0.0
         }
     }
 }
@@ -74,4 +115,37 @@ pub fn save_config(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
         .map_err(|e| format!("Failed to serialize config: {e}"))?;
     fs::write(path, json).map_err(|e| format!("Failed to write config: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_v01_config_with_defaults() {
+        let legacy = r##"{
+            "services": [{
+                "id": "abc",
+                "catalogId": "whatsapp",
+                "name": "WhatsApp",
+                "url": "https://web.whatsapp.com",
+                "iconColor": "#25D366",
+                "iconLabel": "WA"
+            }],
+            "activeServiceId": "abc",
+            "sidebarWidth": 64.0
+        }"##;
+        let parsed: AppConfig = serde_json::from_str(legacy).expect("should parse v0.1 config");
+        assert_eq!(parsed.services.len(), 1);
+        assert_eq!(parsed.services[0].emoji_tag, None);
+        assert!(parsed.settings.custom_titlebar);
+        assert_eq!(parsed.titlebar_height(), CUSTOM_TITLEBAR_HEIGHT);
+    }
+
+    #[test]
+    fn titlebar_height_zero_when_native() {
+        let mut cfg = AppConfig::default();
+        cfg.settings.custom_titlebar = false;
+        assert_eq!(cfg.titlebar_height(), 0.0);
+    }
 }

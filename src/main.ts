@@ -1,39 +1,129 @@
 import { invoke } from "@tauri-apps/api/core";
-import { STARTER_CATALOG, renderServiceGlyph } from "./services";
-import type { AppStateSnapshot, CatalogService } from "./types";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  CATALOG_CATEGORIES,
+  COLOR_SWATCHES,
+  EMOJI_TAGS,
+  SERVICE_CATALOG,
+  renderServiceGlyph,
+} from "./services";
+import type { AppSettings, AppStateSnapshot, CatalogService, IconPack, ServiceInstance } from "./types";
 
 let state: AppStateSnapshot = {
   services: [],
   activeServiceId: null,
-  sidebarWidth: 64,
+  settings: {
+    customTitlebar: true,
+    sidebarWidth: 64,
+    iconPack: "glass",
+    openExternalInBrowser: true,
+    showShortcutHints: true,
+    confirmBeforeRemove: true,
+  },
+  dataDir: "",
+  version: "0.2.0",
 };
 
-let contextTargetId: string | null = null;
+let editingServiceId: string | null = null;
+let editingColor = COLOR_SWATCHES[0];
+let editingEmoji: string | null = null;
+let draggedServiceId: string | null = null;
 
+const appWindow = getCurrentWindow();
+
+const shellEl = document.getElementById("shell")!;
+const titlebarActivePill = document.getElementById("titlebar-active-pill")!;
+const titlebarActiveDot = document.getElementById("titlebar-active-dot")!;
+const titlebarActiveName = document.getElementById("titlebar-active-name")!;
 const serviceListEl = document.getElementById("service-list")!;
 const emptyStateEl = document.getElementById("empty-state")!;
 const quickPicksEl = document.getElementById("quick-picks")!;
-const modalBackdropEl = document.getElementById("modal-backdrop")!;
-const catalogGridEl = document.getElementById("catalog-grid")!;
+
+const modalAddEl = document.getElementById("modal-add")!;
+const catalogSectionsEl = document.getElementById("catalog-sections")!;
 const searchInputEl = document.getElementById("service-search") as HTMLInputElement;
 const customFormEl = document.getElementById("custom-service-form") as HTMLFormElement;
 const customNameEl = document.getElementById("custom-name") as HTMLInputElement;
 const customUrlEl = document.getElementById("custom-url") as HTMLInputElement;
+
+const modalServiceEl = document.getElementById("modal-service")!;
+const svcPreviewTileEl = document.getElementById("svc-preview-tile")!;
+const svcModalTitleEl = document.getElementById("svc-modal-title")!;
+const svcModalStatusEl = document.getElementById("svc-modal-status")!;
+const svcEditNameEl = document.getElementById("svc-edit-name") as HTMLInputElement;
+const svcSelectedTagEl = document.getElementById("svc-selected-tag")!;
+const emojiPickerEl = document.getElementById("emoji-picker")!;
+const colorPickerEl = document.getElementById("color-picker")!;
+
+const modalSettingsEl = document.getElementById("modal-settings")!;
+const setCustomTitlebarEl = document.getElementById("set-custom-titlebar") as HTMLInputElement;
+const setOpenExternalEl = document.getElementById("set-open-external") as HTMLInputElement;
+const setShortcutHintsEl = document.getElementById("set-shortcut-hints") as HTMLInputElement;
+const setConfirmRemoveEl = document.getElementById("set-confirm-remove") as HTMLInputElement;
+const setSidebarWidthEl = document.getElementById("set-sidebar-width")!;
+const setIconPackEl = document.getElementById("set-icon-pack")!;
+const settingsServiceListEl = document.getElementById("settings-service-list")!;
+const storagePathEl = document.getElementById("storage-path")!;
+const aboutVersionEl = document.getElementById("about-version")!;
+
 const contextMenuEl = document.getElementById("context-menu")!;
 
 async function setOverlayOpen(open: boolean) {
   await invoke("set_overlay_open", { open });
 }
 
+function anyOverlayOpen(): boolean {
+  return (
+    !modalAddEl.classList.contains("hidden") ||
+    !modalServiceEl.classList.contains("hidden") ||
+    !modalSettingsEl.classList.contains("hidden") ||
+    !contextMenuEl.classList.contains("hidden")
+  );
+}
+
+async function closeAllOverlays() {
+  modalAddEl.classList.add("hidden");
+  modalServiceEl.classList.add("hidden");
+  modalSettingsEl.classList.add("hidden");
+  contextMenuEl.classList.add("hidden");
+  editingServiceId = null;
+  await setOverlayOpen(false);
+}
+
+function applyChromeSettings() {
+  shellEl.classList.toggle("native-titlebar", !state.settings.customTitlebar);
+  document.documentElement.dataset.iconPack = state.settings.iconPack || "glass";
+  document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
+
+  const active = state.services.find((s) => s.id === state.activeServiceId);
+  if (active) {
+    titlebarActivePill.classList.remove("hidden");
+    titlebarActiveDot.style.background = active.iconColor;
+    titlebarActiveDot.style.boxShadow = `0 0 8px ${active.iconColor}`;
+    titlebarActiveName.textContent = active.emojiTag ? `${active.emojiTag} ${active.name}` : active.name;
+  } else {
+    titlebarActivePill.classList.add("hidden");
+    titlebarActiveName.textContent = "";
+  }
+}
+
 function renderSidebar() {
+  applyChromeSettings();
   serviceListEl.innerHTML = "";
 
   state.services.forEach((svc, idx) => {
     const btn = document.createElement("button");
     btn.className = "service-item" + (svc.id === state.activeServiceId ? " active" : "");
-    btn.style.background = svc.iconColor;
-    btn.title = `${svc.name}${idx < 9 ? ` (Ctrl+${idx + 1})` : ""}`;
-    btn.innerHTML = renderServiceGlyph(svc.catalogId, svc.iconLabel);
+    btn.style.setProperty("--svc-color", svc.iconColor);
+    btn.draggable = true;
+    btn.dataset.id = svc.id;
+
+    const hint = state.settings.showShortcutHints && idx < 9 ? ` (Ctrl+${idx + 1})` : "";
+    btn.title = `${svc.name}${hint}`;
+
+    const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
+    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${badgeHtml}`;
 
     btn.addEventListener("click", () => {
       void switchService(svc.id);
@@ -41,7 +131,48 @@ function renderSidebar() {
 
     btn.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      void openContextMenu(svc.id, e.clientX, e.clientY);
+      e.stopPropagation();
+      void openServiceContextMenu(svc, e.clientX, e.clientY);
+    });
+
+    btn.addEventListener("dragstart", (e) => {
+      draggedServiceId = svc.id;
+      btn.classList.add("dragging");
+      e.dataTransfer?.setData("text/plain", svc.id);
+    });
+
+    btn.addEventListener("dragend", () => {
+      draggedServiceId = null;
+      btn.classList.remove("dragging");
+      serviceListEl.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+    });
+
+    btn.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (draggedServiceId && draggedServiceId !== svc.id) {
+        btn.classList.add("drag-over");
+      }
+    });
+
+    btn.addEventListener("dragleave", () => {
+      btn.classList.remove("drag-over");
+    });
+
+    btn.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      btn.classList.remove("drag-over");
+      if (!draggedServiceId || draggedServiceId === svc.id) return;
+
+      const ids = state.services.map((s) => s.id);
+      const fromIdx = ids.indexOf(draggedServiceId);
+      const toIdx = ids.indexOf(svc.id);
+      if (fromIdx === -1 || toIdx === -1) return;
+
+      ids.splice(fromIdx, 1);
+      ids.splice(toIdx, 0, draggedServiceId);
+
+      state = await invoke<AppStateSnapshot>("reorder_services", { orderedIds: ids });
+      renderSidebar();
     });
 
     serviceListEl.appendChild(btn);
@@ -52,7 +183,7 @@ function renderSidebar() {
 
 function renderQuickPicks() {
   quickPicksEl.innerHTML = "";
-  STARTER_CATALOG.filter((s) => s.featured).forEach((svc) => {
+  SERVICE_CATALOG.filter((s) => s.featured).forEach((svc) => {
     const btn = document.createElement("button");
     btn.className = "quick-pick-btn";
     btn.innerHTML = `<span class="dot" style="background:${svc.color}"></span><span>+ ${svc.name}</span>`;
@@ -65,59 +196,342 @@ function renderQuickPicks() {
 
 function renderCatalog(filter = "") {
   const q = filter.trim().toLowerCase();
-  const items = STARTER_CATALOG.filter(
-    (s) => !q || s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q)
-  );
+  catalogSectionsEl.innerHTML = "";
 
-  catalogGridEl.innerHTML = "";
-  items.forEach((svc) => {
-    const card = document.createElement("button");
-    card.className = "catalog-card";
-    card.innerHTML = `
-      <div class="catalog-icon" style="background:${svc.color}">
-        ${renderServiceGlyph(svc.id, svc.short)}
-      </div>
-      <div class="catalog-meta">
-        <div class="catalog-name">${svc.name}</div>
-        <div class="catalog-cat">${svc.category}</div>
-      </div>
-    `;
-    card.addEventListener("click", () => {
-      void addCatalogService(svc);
-    });
-    catalogGridEl.appendChild(card);
-  });
+  for (const category of CATALOG_CATEGORIES) {
+    const matches = SERVICE_CATALOG.filter(
+      (s) =>
+        s.category === category &&
+        (!q ||
+          s.name.toLowerCase().includes(q) ||
+          category.toLowerCase().includes(q) ||
+          (s.subtitle?.toLowerCase().includes(q) ?? false))
+    );
+    if (matches.length === 0) continue;
+
+    const section = document.createElement("div");
+    const heading = document.createElement("div");
+    heading.className = "catalog-section-title";
+    heading.textContent = category;
+    section.appendChild(heading);
+
+    const grid = document.createElement("div");
+    grid.className = "catalog-grid";
+
+    for (const svc of matches) {
+      const count = state.services.filter((inst) => inst.catalogId === svc.id).length;
+      const subText =
+        count > 0 ? `Add another · you have ${count}` : svc.subtitle ?? "";
+
+      const card = document.createElement("button");
+      card.className = "catalog-card";
+      card.innerHTML = `
+        <div class="catalog-icon" style="--svc-color:${svc.color}">
+          ${renderServiceGlyph(svc.id, svc.short)}
+        </div>
+        <div class="catalog-meta">
+          <div class="catalog-name">${svc.name}</div>
+          ${subText ? `<div class="catalog-sub ${count > 0 ? "added" : ""}">${subText}</div>` : ""}
+        </div>
+      `;
+      card.addEventListener("click", () => {
+        void addCatalogService(svc);
+      });
+      grid.appendChild(card);
+    }
+
+    section.appendChild(grid);
+    catalogSectionsEl.appendChild(section);
+  }
 }
 
-async function openModal() {
-  closeContextMenu(false);
-  modalBackdropEl.classList.remove("hidden");
+async function openAddModal() {
+  await closeAllOverlays();
+  modalAddEl.classList.remove("hidden");
   searchInputEl.value = "";
   renderCatalog("");
   await setOverlayOpen(true);
   searchInputEl.focus();
 }
 
-async function closeModal() {
-  modalBackdropEl.classList.add("hidden");
-  await setOverlayOpen(false);
+function renderServiceEditorPreview(svc: ServiceInstance) {
+  svcPreviewTileEl.style.setProperty("--svc-color", editingColor);
+  const badgeHtml = editingEmoji ? `<span class="emoji-badge">${editingEmoji}</span>` : "";
+  svcPreviewTileEl.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${badgeHtml}`;
+  svcSelectedTagEl.textContent = editingEmoji ?? "—";
 }
 
-async function openContextMenu(serviceId: string, x: number, y: number) {
-  contextTargetId = serviceId;
-  contextMenuEl.style.left = `${Math.min(x + 6, window.innerWidth - 180)}px`;
-  contextMenuEl.style.top = `${Math.min(y, window.innerHeight - 130)}px`;
-  contextMenuEl.classList.remove("hidden");
+async function openServiceSettingsModal(serviceId: string) {
+  const svc = state.services.find((s) => s.id === serviceId);
+  if (!svc) return;
+
+  await closeAllOverlays();
+  editingServiceId = svc.id;
+  editingColor = svc.iconColor;
+  editingEmoji = svc.emojiTag ?? null;
+
+  svcModalTitleEl.textContent = svc.name;
+  let host = svc.url;
+  try {
+    host = new URL(svc.url).host;
+  } catch {
+    // keep raw url
+  }
+  svcModalStatusEl.innerHTML = `<span class="status-dot"></span><span>Running · ${host}</span>`;
+  svcEditNameEl.value = svc.name;
+  renderServiceEditorPreview(svc);
+
+  // Emoji picker
+  emojiPickerEl.innerHTML = "";
+  const noneBtn = document.createElement("button");
+  noneBtn.type = "button";
+  noneBtn.className = "emoji-btn" + (editingEmoji === null ? " selected" : "");
+  noneBtn.textContent = "∅";
+  noneBtn.title = "No tag";
+  noneBtn.addEventListener("click", () => {
+    editingEmoji = null;
+    updateEditorSelections(svc);
+  });
+  emojiPickerEl.appendChild(noneBtn);
+
+  for (const emoji of EMOJI_TAGS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "emoji-btn" + (editingEmoji === emoji ? " selected" : "");
+    btn.textContent = emoji;
+    btn.addEventListener("click", () => {
+      editingEmoji = emoji;
+      updateEditorSelections(svc);
+    });
+    emojiPickerEl.appendChild(btn);
+  }
+
+  // Color swatches
+  colorPickerEl.innerHTML = "";
+  for (const hex of COLOR_SWATCHES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "swatch-btn" + (editingColor.toLowerCase() === hex.toLowerCase() ? " selected" : "");
+    btn.style.background = hex;
+    btn.addEventListener("click", () => {
+      editingColor = hex;
+      updateEditorSelections(svc);
+    });
+    colorPickerEl.appendChild(btn);
+  }
+
+  modalServiceEl.classList.remove("hidden");
+  await setOverlayOpen(true);
+  svcEditNameEl.focus();
+}
+
+function updateEditorSelections(svc: ServiceInstance) {
+  renderServiceEditorPreview(svc);
+  emojiPickerEl.querySelectorAll(".emoji-btn").forEach((el) => {
+    const text = el.textContent ?? "";
+    const isSel = (editingEmoji === null && text === "∅") || text === editingEmoji;
+    el.classList.toggle("selected", isSel);
+  });
+  colorPickerEl.querySelectorAll(".swatch-btn").forEach((el) => {
+    const bg = (el as HTMLElement).style.background;
+    // Compare normalized hex via dataset or re-match
+    el.classList.toggle("selected", bg !== "" && rgbMatchesHex(bg, editingColor));
+  });
+}
+
+function rgbMatchesHex(rgb: string, hex: string): boolean {
+  const clean = hex.replace("#", "");
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return rgb.replace(/\s+/g, "") === `rgb(${r},${g},${b})`;
+}
+
+function renderSettingsModal() {
+  setCustomTitlebarEl.checked = state.settings.customTitlebar;
+  setOpenExternalEl.checked = state.settings.openExternalInBrowser;
+  setShortcutHintsEl.checked = state.settings.showShortcutHints;
+  setConfirmRemoveEl.checked = state.settings.confirmBeforeRemove;
+
+  setSidebarWidthEl.querySelectorAll("button").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.width) === state.settings.sidebarWidth);
+  });
+
+  setIconPackEl.querySelectorAll("button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.pack === (state.settings.iconPack || "glass"));
+  });
+
+  storagePathEl.textContent = state.dataDir || "%LOCALAPPDATA%\\app.trelli.desktop";
+  aboutVersionEl.textContent = `v${state.version}`;
+
+  settingsServiceListEl.innerHTML = "";
+  if (state.services.length === 0) {
+    settingsServiceListEl.innerHTML = `<p class="muted">No services added yet.</p>`;
+  } else {
+    for (const svc of state.services) {
+      const row = document.createElement("div");
+      row.className = "settings-svc-row";
+      row.innerHTML = `
+        <div class="settings-svc-left">
+          <div class="catalog-icon" style="--svc-color:${svc.iconColor}">
+            ${renderServiceGlyph(svc.catalogId, svc.iconLabel)}
+          </div>
+          <div style="min-width:0">
+            <div class="catalog-name">${svc.emojiTag ? `${svc.emojiTag} ` : ""}${svc.name}</div>
+            <div class="settings-svc-url">${svc.url}</div>
+          </div>
+        </div>
+        <button class="ghost-btn">Customize</button>
+      `;
+      row.querySelector("button")!.addEventListener("click", () => {
+        void openServiceSettingsModal(svc.id);
+      });
+      settingsServiceListEl.appendChild(row);
+    }
+  }
+}
+
+async function openSettingsModal() {
+  await closeAllOverlays();
+  renderSettingsModal();
+  modalSettingsEl.classList.remove("hidden");
   await setOverlayOpen(true);
 }
 
-function closeContextMenu(restoreWebview = true) {
-  if (contextMenuEl.classList.contains("hidden")) return;
-  contextMenuEl.classList.add("hidden");
-  contextTargetId = null;
-  if (restoreWebview && modalBackdropEl.classList.contains("hidden")) {
-    void setOverlayOpen(false);
+interface MenuEntry {
+  label?: string;
+  danger?: boolean;
+  sep?: boolean;
+  onClick?: () => void | Promise<void>;
+}
+
+async function showContextMenu(items: MenuEntry[], x: number, y: number) {
+  contextMenuEl.innerHTML = "";
+  for (const item of items) {
+    if (item.sep) {
+      const sep = document.createElement("div");
+      sep.className = "context-sep";
+      contextMenuEl.appendChild(sep);
+      continue;
+    }
+    const btn = document.createElement("button");
+    btn.setAttribute("role", "menuitem");
+    btn.textContent = item.label ?? "";
+    if (item.danger) btn.classList.add("danger");
+    btn.addEventListener("click", async () => {
+      contextMenuEl.classList.add("hidden");
+      if (item.onClick) await item.onClick();
+    });
+    contextMenuEl.appendChild(btn);
   }
+
+  contextMenuEl.classList.remove("hidden");
+  const rect = contextMenuEl.getBoundingClientRect();
+  const left = Math.min(x + 4, window.innerWidth - rect.width - 8);
+  const top = Math.min(y + 4, window.innerHeight - rect.height - 8);
+  contextMenuEl.style.left = `${Math.max(8, left)}px`;
+  contextMenuEl.style.top = `${Math.max(8, top)}px`;
+  await setOverlayOpen(true);
+}
+
+async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number) {
+  const entries: MenuEntry[] = [
+    {
+      label: "Customize name, tag & color…",
+      onClick: () => openServiceSettingsModal(svc.id),
+    },
+    {
+      label: "Open in default browser",
+      onClick: async () => {
+        await closeAllOverlays();
+        await invoke("open_external_url", { url: svc.url });
+      },
+    },
+    {
+      label: "Copy service URL",
+      onClick: async () => {
+        await navigator.clipboard.writeText(svc.url).catch(() => {});
+        await closeAllOverlays();
+      },
+    },
+    {
+      label: "Refresh service",
+      onClick: async () => {
+        await closeAllOverlays();
+        await reloadService(svc.id);
+      },
+    },
+    { sep: true },
+    {
+      label: "Remove service",
+      danger: true,
+      onClick: () => removeServiceById(svc.id),
+    },
+  ];
+  await showContextMenu(entries, x, y);
+}
+
+async function openWorkspaceContextMenu(x: number, y: number) {
+  const packs: IconPack[] = ["glass", "oled-neon", "vivid", "mono"];
+  const labels: Record<IconPack, string> = {
+    glass: "Glass Prism",
+    "oled-neon": "OLED Neon",
+    vivid: "Solid Vivid",
+    mono: "Minimal Mono",
+  };
+  const current = state.settings.iconPack || "glass";
+  const nextPack = packs[(packs.indexOf(current) + 1) % packs.length];
+
+  await showContextMenu(
+    [
+      { label: "Add a service…", onClick: () => openAddModal() },
+      {
+        label: `Switch icon pack → ${labels[nextPack]}`,
+        onClick: async () => {
+          await saveSettingsPatch({ iconPack: nextPack });
+          await closeAllOverlays();
+        },
+      },
+      {
+        label: state.settings.customTitlebar ? "Use native Windows titlebar" : "Use glass titlebar",
+        onClick: async () => {
+          await saveSettingsPatch({ customTitlebar: !state.settings.customTitlebar });
+          await closeAllOverlays();
+        },
+      },
+      { sep: true },
+      { label: "Settings…", onClick: () => openSettingsModal() },
+    ],
+    x,
+    y
+  );
+}
+
+async function openTitlebarContextMenu(x: number, y: number) {
+  await showContextMenu(
+    [
+      { label: "Minimize", onClick: async () => { await closeAllOverlays(); await appWindow.minimize(); } },
+      { label: "Maximize / Restore", onClick: async () => { await closeAllOverlays(); await appWindow.toggleMaximize(); } },
+      {
+        label: "Switch to native Windows titlebar",
+        onClick: async () => {
+          await saveSettingsPatch({ customTitlebar: false });
+          await closeAllOverlays();
+        },
+      },
+      { sep: true },
+      { label: "Close Trelli", danger: true, onClick: () => appWindow.close() },
+    ],
+    x,
+    y
+  );
+}
+
+async function saveSettingsPatch(patch: Partial<AppSettings>) {
+  const next: AppSettings = { ...state.settings, ...patch };
+  state = await invoke<AppStateSnapshot>("update_settings", { settings: next });
+  renderSidebar();
+  renderSettingsModal();
 }
 
 async function addCatalogService(svc: CatalogService) {
@@ -132,9 +546,10 @@ async function addCatalogService(svc: CatalogService) {
         url: svc.url,
         iconColor: svc.color,
         iconLabel: svc.short,
+        emojiTag: null,
       },
     });
-    modalBackdropEl.classList.add("hidden");
+    modalAddEl.classList.add("hidden");
     renderSidebar();
   } catch (err) {
     alert(`Failed to add service: ${String(err)}`);
@@ -142,9 +557,24 @@ async function addCatalogService(svc: CatalogService) {
 }
 
 async function switchService(id: string) {
-  closeContextMenu(false);
-  modalBackdropEl.classList.add("hidden");
+  modalAddEl.classList.add("hidden");
+  modalServiceEl.classList.add("hidden");
+  modalSettingsEl.classList.add("hidden");
+  contextMenuEl.classList.add("hidden");
   state = await invoke<AppStateSnapshot>("switch_service", { id });
+  renderSidebar();
+}
+
+async function removeServiceById(id: string) {
+  const svc = state.services.find((s) => s.id === id);
+  if (
+    state.settings.confirmBeforeRemove &&
+    !confirm(`Remove "${svc?.name ?? "this service"}" and its isolated local profile?`)
+  ) {
+    return;
+  }
+  state = await invoke<AppStateSnapshot>("remove_service", { id });
+  await closeAllOverlays();
   renderSidebar();
 }
 
@@ -152,31 +582,30 @@ async function reloadService(id?: string) {
   await invoke("reload_service", { id: id ?? null });
 }
 
-document.getElementById("btn-add-service")!.addEventListener("click", () => {
-  void openModal();
+// Titlebar window buttons
+document.getElementById("tb-min")!.addEventListener("click", () => void appWindow.minimize());
+document.getElementById("tb-max")!.addEventListener("click", () => void appWindow.toggleMaximize());
+document.getElementById("tb-close")!.addEventListener("click", () => void appWindow.close());
+
+// Sidebar buttons
+document.getElementById("btn-add-service")!.addEventListener("click", () => void openAddModal());
+document.getElementById("btn-empty-add")!.addEventListener("click", () => void openAddModal());
+document.getElementById("btn-reload")!.addEventListener("click", () => void reloadService());
+document.getElementById("btn-settings")!.addEventListener("click", () => void openSettingsModal());
+
+// Close modal buttons & backdrop clicks
+document.querySelectorAll("[data-close]").forEach((btn) => {
+  btn.addEventListener("click", () => void closeAllOverlays());
 });
 
-document.getElementById("btn-empty-add")!.addEventListener("click", () => {
-  void openModal();
+[modalAddEl, modalServiceEl, modalSettingsEl].forEach((backdrop) => {
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) void closeAllOverlays();
+  });
 });
 
-document.getElementById("btn-reload")!.addEventListener("click", () => {
-  void reloadService();
-});
-
-document.getElementById("btn-close-modal")!.addEventListener("click", () => {
-  void closeModal();
-});
-
-modalBackdropEl.addEventListener("click", (e) => {
-  if (e.target === modalBackdropEl) {
-    void closeModal();
-  }
-});
-
-searchInputEl.addEventListener("input", () => {
-  renderCatalog(searchInputEl.value);
-});
+// Search & Custom URL form
+searchInputEl.addEventListener("input", () => renderCatalog(searchInputEl.value));
 
 customFormEl.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -184,8 +613,7 @@ customFormEl.addEventListener("submit", async (e) => {
   const url = customUrlEl.value.trim();
   if (!name || !url) return;
 
-  const palette = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
-  const color = palette[state.services.length % palette.length];
+  const color = COLOR_SWATCHES[state.services.length % COLOR_SWATCHES.length];
   const short = name
     .split(/\s+/)
     .map((w) => w[0])
@@ -201,74 +629,156 @@ customFormEl.addEventListener("submit", async (e) => {
         url,
         iconColor: color,
         iconLabel: short || "WB",
+        emojiTag: null,
       },
     });
     customNameEl.value = "";
     customUrlEl.value = "";
-    modalBackdropEl.classList.add("hidden");
+    modalAddEl.classList.add("hidden");
     renderSidebar();
   } catch (err) {
     alert(String(err));
   }
 });
 
-contextMenuEl.addEventListener("click", async (e) => {
-  const target = (e.target as HTMLElement).closest("button");
-  if (!target || !contextTargetId) return;
-  const action = target.dataset.action;
-  const id = contextTargetId;
-  closeContextMenu(true);
+// Per-service modal actions
+document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
+  if (!editingServiceId) return;
+  const name = svcEditNameEl.value.trim();
+  if (!name) return;
 
-  if (action === "reload") {
-    await reloadService(id);
-  } else if (action === "rename") {
-    const svc = state.services.find((s) => s.id === id);
-    const next = prompt("Rename service:", svc?.name ?? "");
-    if (next && next.trim()) {
-      state = await invoke<AppStateSnapshot>("rename_service", { id, name: next.trim() });
-      renderSidebar();
-    }
-  } else if (action === "remove") {
-    state = await invoke<AppStateSnapshot>("remove_service", { id });
-    renderSidebar();
+  state = await invoke<AppStateSnapshot>("update_service", {
+    payload: {
+      id: editingServiceId,
+      name,
+      iconColor: editingColor,
+      emojiTag: editingEmoji,
+    },
+  });
+  await closeAllOverlays();
+  renderSidebar();
+});
+
+document.getElementById("svc-btn-reload")!.addEventListener("click", async () => {
+  if (!editingServiceId) return;
+  const id = editingServiceId;
+  await closeAllOverlays();
+  await reloadService(id);
+});
+
+document.getElementById("svc-btn-remove")!.addEventListener("click", async () => {
+  if (!editingServiceId) return;
+  await removeServiceById(editingServiceId);
+});
+
+// App settings controls
+document.querySelectorAll(".settings-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const name = (tab as HTMLElement).dataset.tab;
+    document.querySelectorAll(".settings-tab").forEach((t) => t.classList.toggle("active", t === tab));
+    document.querySelectorAll(".settings-pane").forEach((p) => {
+      p.classList.toggle("active", (p as HTMLElement).dataset.pane === name);
+    });
+  });
+});
+
+setCustomTitlebarEl.addEventListener("change", () => {
+  void saveSettingsPatch({ customTitlebar: setCustomTitlebarEl.checked });
+});
+setOpenExternalEl.addEventListener("change", () => {
+  void saveSettingsPatch({ openExternalInBrowser: setOpenExternalEl.checked });
+});
+setShortcutHintsEl.addEventListener("change", () => {
+  void saveSettingsPatch({ showShortcutHints: setShortcutHintsEl.checked });
+});
+setConfirmRemoveEl.addEventListener("change", () => {
+  void saveSettingsPatch({ confirmBeforeRemove: setConfirmRemoveEl.checked });
+});
+
+setSidebarWidthEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    void saveSettingsPatch({ sidebarWidth: Number(btn.dataset.width) });
+  });
+});
+
+setIconPackEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const pack = btn.dataset.pack as IconPack | undefined;
+    if (pack) void saveSettingsPatch({ iconPack: pack });
+  });
+});
+
+document.getElementById("btn-open-data-dir")!.addEventListener("click", () => {
+  void invoke("open_data_folder");
+});
+
+// Suppress WebView2's default browser right-click menu on Trelli chrome
+// and show context-aware desktop menus instead (keep native menu on text inputs).
+document.addEventListener("contextmenu", (e) => {
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+  if (target.closest("input, textarea, [contenteditable]")) return;
+
+  e.preventDefault();
+  if (target.closest("#titlebar")) {
+    void openTitlebarContextMenu(e.clientX, e.clientY);
+  } else if (target.closest("#sidebar, #stage")) {
+    void openWorkspaceContextMenu(e.clientX, e.clientY);
   }
 });
 
 window.addEventListener("click", (e) => {
-  if (!contextMenuEl.contains(e.target as Node)) {
-    closeContextMenu(true);
+  if (!contextMenuEl.classList.contains("hidden") && !contextMenuEl.contains(e.target as Node)) {
+    void closeAllOverlays();
   }
 });
 
+function handleShortcutAction(action: string) {
+  if (action.startsWith("switch:")) {
+    const idx = Number(action.slice(7));
+    if (state.services[idx]) void switchService(state.services[idx].id);
+  } else if (action === "reload") {
+    void reloadService();
+  } else if (action === "add") {
+    void openAddModal();
+  } else if (action === "settings") {
+    void openSettingsModal();
+  }
+}
+
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    if (!modalBackdropEl.classList.contains("hidden")) {
-      void closeModal();
-    }
-    closeContextMenu(true);
+  if (e.key === "Escape" && anyOverlayOpen()) {
+    void closeAllOverlays();
     return;
   }
 
   if (e.ctrlKey && !e.shiftKey && !e.altKey) {
     const num = Number(e.key);
-    if (num >= 1 && num <= 9 && state.services[num - 1]) {
+    if (num >= 1 && num <= 9) {
       e.preventDefault();
-      void switchService(state.services[num - 1].id);
+      handleShortcutAction(`switch:${num - 1}`);
     } else if (e.key.toLowerCase() === "r") {
       e.preventDefault();
-      void reloadService();
+      handleShortcutAction("reload");
     } else if (e.key.toLowerCase() === "n") {
       e.preventDefault();
-      void openModal();
+      handleShortcutAction("add");
+    } else if (e.key === ",") {
+      e.preventDefault();
+      handleShortcutAction("settings");
     }
   }
 });
 
 async function init() {
   renderQuickPicks();
-  renderCatalog();
   state = await invoke<AppStateSnapshot>("get_state");
   renderSidebar();
+
+  // Listen for native WebView2 accelerator shortcuts from focused child services.
+  await listen<string>("trelli://shortcut", (event) => {
+    handleShortcutAction(event.payload);
+  });
 }
 
 void init();
