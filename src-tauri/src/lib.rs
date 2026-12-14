@@ -1,6 +1,8 @@
+mod adblock;
 mod config;
 mod webviews;
 
+use adblock::AdBlocker;
 use config::{
     data_root, load_config, profile_dir, save_config, AppConfig, AppSettings, ServiceInstance,
 };
@@ -15,6 +17,7 @@ use webviews::LayoutMetrics;
 struct AppStateInner {
     config: AppConfig,
     overlay_open: bool,
+    adblocker: AdBlocker,
 }
 
 struct AppState(Mutex<AppStateInner>);
@@ -27,6 +30,7 @@ struct AppStateSnapshot {
     settings: AppSettings,
     data_dir: String,
     version: String,
+    blocked_requests: u64,
 }
 
 impl AppStateInner {
@@ -48,6 +52,7 @@ impl AppStateInner {
             settings: self.config.settings.clone(),
             data_dir,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            blocked_requests: self.adblocker.blocked_count(),
         }
     }
 }
@@ -71,6 +76,7 @@ struct UpdateServicePayload {
     icon_color: String,
     emoji_tag: Option<String>,
     zoom_factor: Option<f64>,
+    dark_mode: Option<String>,
 }
 
 #[tauri::command]
@@ -95,34 +101,44 @@ async fn add_service(
 
     Url::parse(&normalized_url).map_err(|e| format!("Please enter a valid URL: {e}"))?;
 
-    let service = ServiceInstance {
-        id: Uuid::new_v4().to_string(),
-        catalog_id: payload.catalog_id,
-        name: payload.name.trim().to_string(),
-        url: normalized_url,
-        icon_color: payload.icon_color,
-        icon_label: payload.icon_label,
-        emoji_tag: payload.emoji_tag.filter(|s| !s.trim().is_empty()),
-        zoom_factor: 1.0,
-    };
-
-    let (services, active_id, layout, open_ext, snapshot) = {
+    let (service, services, active_id, layout, adblocker, open_ext, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
+        let service = ServiceInstance {
+            id: Uuid::new_v4().to_string(),
+            catalog_id: payload.catalog_id,
+            name: payload.name.trim().to_string(),
+            url: normalized_url,
+            icon_color: payload.icon_color,
+            icon_label: payload.icon_label,
+            emoji_tag: payload.emoji_tag.filter(|s| !s.trim().is_empty()),
+            zoom_factor: 1.0,
+            dark_mode: inner.config.settings.default_dark_mode.clone(),
+        };
         inner.config.services.push(service.clone());
         inner.config.active_service_id = Some(service.id.clone());
         inner.overlay_open = false;
         save_config(&app, &inner.config)?;
         (
+            service,
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
             inner.layout(),
+            inner.adblocker.clone(),
             inner.config.settings.open_external_in_browser,
             inner.snapshot(&app),
         )
     };
 
-    webviews::ensure_service_webview(&app, &service, &layout, open_ext, true)?;
-    webviews::sync_visibility(&app, &services, active_id.as_deref(), false, &layout, open_ext);
+    webviews::ensure_service_webview(&app, &service, &layout, &adblocker, open_ext, true)?;
+    webviews::sync_visibility(
+        &app,
+        &services,
+        active_id.as_deref(),
+        false,
+        &layout,
+        &adblocker,
+        open_ext,
+    );
 
     Ok(snapshot)
 }
@@ -133,7 +149,7 @@ async fn switch_service(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppStateSnapshot, String> {
-    let (services, active_id, overlay_open, layout, open_ext, snapshot) = {
+    let (services, active_id, overlay_open, layout, adblocker, open_ext, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         if !inner.config.services.iter().any(|s| s.id == id) {
             return Err("Service not found".into());
@@ -146,6 +162,7 @@ async fn switch_service(
             inner.config.active_service_id.clone(),
             inner.overlay_open,
             inner.layout(),
+            inner.adblocker.clone(),
             inner.config.settings.open_external_in_browser,
             inner.snapshot(&app),
         )
@@ -157,6 +174,7 @@ async fn switch_service(
         active_id.as_deref(),
         overlay_open,
         &layout,
+        &adblocker,
         open_ext,
     );
 
@@ -174,7 +192,7 @@ async fn update_service(
         return Err("Name cannot be empty".into());
     }
 
-    let (zoom_to_apply, snapshot) = {
+    let (zoom_to_apply, dark_mode_to_apply, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         let svc = inner
             .config
@@ -188,12 +206,17 @@ async fn update_service(
         if let Some(z) = payload.zoom_factor {
             svc.zoom_factor = z.clamp(0.5, 2.0);
         }
+        if let Some(dm) = payload.dark_mode {
+            svc.dark_mode = dm;
+        }
         let z = svc.zoom_factor;
+        let dm = svc.dark_mode.clone();
         save_config(&app, &inner.config)?;
-        (z, inner.snapshot(&app))
+        (z, dm, inner.snapshot(&app))
     };
 
     let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
+    webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply);
     Ok(snapshot)
 }
 
@@ -258,7 +281,7 @@ async fn remove_service(
 ) -> Result<AppStateSnapshot, String> {
     webviews::close_service_webview(&app, &id);
 
-    let (services, active_id, overlay_open, layout, open_ext, snapshot) = {
+    let (services, active_id, overlay_open, layout, adblocker, open_ext, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         inner.config.services.retain(|s| s.id != id);
         if inner.config.active_service_id.as_deref() == Some(id.as_str()) {
@@ -270,6 +293,7 @@ async fn remove_service(
             inner.config.active_service_id.clone(),
             inner.overlay_open,
             inner.layout(),
+            inner.adblocker.clone(),
             inner.config.settings.open_external_in_browser,
             inner.snapshot(&app),
         )
@@ -285,6 +309,7 @@ async fn remove_service(
         active_id.as_deref(),
         overlay_open,
         &layout,
+        &adblocker,
         open_ext,
     );
 
@@ -314,10 +339,12 @@ async fn update_settings(
     state: State<'_, AppState>,
     mut settings: AppSettings,
 ) -> Result<AppStateSnapshot, String> {
-    settings.sidebar_width = settings.sidebar_width.clamp(52.0, 88.0);
+    settings.sidebar_width = settings.sidebar_width.clamp(48.0, 96.0);
+    settings.icon_size = settings.icon_size.clamp(32.0, 64.0);
 
     let (services, layout, custom_titlebar, snapshot) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
+        inner.adblocker.set_enabled(settings.adblock_enabled);
         inner.config.settings = settings;
         save_config(&app, &inner.config)?;
         (
@@ -342,18 +369,27 @@ async fn set_overlay_open(
     state: State<'_, AppState>,
     open: bool,
 ) -> Result<(), String> {
-    let (services, active_id, layout, open_ext) = {
+    let (services, active_id, layout, adblocker, open_ext) = {
         let mut inner = state.0.lock().expect("state lock poisoned");
         inner.overlay_open = open;
         (
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
             inner.layout(),
+            inner.adblocker.clone(),
             inner.config.settings.open_external_in_browser,
         )
     };
 
-    webviews::sync_visibility(&app, &services, active_id.as_deref(), open, &layout, open_ext);
+    webviews::sync_visibility(
+        &app,
+        &services,
+        active_id.as_deref(),
+        open,
+        &layout,
+        &adblocker,
+        open_ext,
+    );
     Ok(())
 }
 
@@ -389,6 +425,7 @@ pub fn run() {
             let active_id = config.active_service_id.clone();
             let open_ext = config.settings.open_external_in_browser;
             let custom_titlebar = config.settings.custom_titlebar;
+            let adblocker = AdBlocker::new(config.settings.adblock_enabled);
             let layout = LayoutMetrics {
                 sidebar_width: config.settings.sidebar_width,
                 titlebar_height: config.titlebar_height(),
@@ -398,6 +435,7 @@ pub fn run() {
             app.manage(AppState(Mutex::new(AppStateInner {
                 config,
                 overlay_open: false,
+                adblocker: adblocker.clone(),
             })));
 
             if let Some(main_win) = app.get_window("main") {
@@ -419,8 +457,9 @@ pub fn run() {
 
             for svc in &services {
                 let is_active = active_id.as_deref() == Some(svc.id.as_str());
-                let _ =
-                    webviews::ensure_service_webview(&handle, svc, &layout, open_ext, is_active);
+                let _ = webviews::ensure_service_webview(
+                    &handle, svc, &layout, &adblocker, open_ext, is_active,
+                );
             }
 
             Ok(())

@@ -12,6 +12,7 @@ import type {
   AppSettings,
   AppStateSnapshot,
   CatalogService,
+  DarkModePolicy,
   IconPack,
   LayoutMode,
   ServiceInstance,
@@ -24,22 +25,27 @@ let state: AppStateSnapshot = {
   settings: {
     customTitlebar: true,
     sidebarWidth: 64,
+    iconSize: 42,
     layoutMode: "vertical-left",
     theme: "liquid-glass",
     customAccent: null,
     iconPack: "glass",
+    defaultDarkMode: "native-dark",
+    adblockEnabled: true,
     openExternalInBrowser: true,
     showShortcutHints: true,
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.3.0",
+  version: "0.4.0",
+  blockedRequests: 0,
 };
 
 let editingServiceId: string | null = null;
 let editingColor = COLOR_SWATCHES[0];
 let editingEmoji: string | null = null;
 let editingZoom = 1.0;
+let editingDarkMode: DarkModePolicy = "native-dark";
 let draggedServiceId: string | null = null;
 
 const appWindow = getCurrentWindow();
@@ -68,13 +74,20 @@ const svcSelectedTagEl = document.getElementById("svc-selected-tag")!;
 const emojiPickerEl = document.getElementById("emoji-picker")!;
 const colorPickerEl = document.getElementById("color-picker")!;
 const svcZoomLabelEl = document.getElementById("svc-zoom-label")!;
+const svcDarkModeEl = document.getElementById("svc-dark-mode")!;
 
 const modalSettingsEl = document.getElementById("modal-settings")!;
+const setAdblockEl = document.getElementById("set-adblock") as HTMLInputElement;
+const adblockCounterEl = document.getElementById("adblock-counter")!;
 const setCustomTitlebarEl = document.getElementById("set-custom-titlebar") as HTMLInputElement;
 const setOpenExternalEl = document.getElementById("set-open-external") as HTMLInputElement;
 const setShortcutHintsEl = document.getElementById("set-shortcut-hints") as HTMLInputElement;
 const setConfirmRemoveEl = document.getElementById("set-confirm-remove") as HTMLInputElement;
-const setSidebarWidthEl = document.getElementById("set-sidebar-width")!;
+const setSidebarWidthEl = document.getElementById("set-sidebar-width") as HTMLInputElement;
+const sidebarWidthValEl = document.getElementById("sidebar-width-val")!;
+const setIconSizeEl = document.getElementById("set-icon-size") as HTMLInputElement;
+const iconSizeValEl = document.getElementById("icon-size-val")!;
+const setDefaultDarkModeEl = document.getElementById("set-default-dark-mode")!;
 const setLayoutModeEl = document.getElementById("set-layout-mode")!;
 const setThemeEl = document.getElementById("set-theme")!;
 const setCustomAccentEl = document.getElementById("set-custom-accent")!;
@@ -113,6 +126,7 @@ function applyChromeSettings() {
   document.documentElement.dataset.layout = state.settings.layoutMode || "vertical-left";
   document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
   document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
+  document.documentElement.style.setProperty("--icon-size", `${state.settings.iconSize || 42}px`);
 
   if (state.settings.customAccent) {
     document.documentElement.style.setProperty("--accent", state.settings.customAccent);
@@ -296,7 +310,11 @@ async function openServiceSettingsModal(serviceId: string) {
   editingColor = svc.iconColor;
   editingEmoji = svc.emojiTag ?? null;
   editingZoom = svc.zoomFactor || 1.0;
+  editingDarkMode = svc.darkMode || "native-dark";
   svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
+  svcDarkModeEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.dm === editingDarkMode);
+  });
 
   svcModalTitleEl.textContent = svc.name;
   let host = svc.url;
@@ -376,13 +394,20 @@ function rgbMatchesHex(rgb: string, hex: string): boolean {
 }
 
 function renderSettingsModal() {
+  setAdblockEl.checked = state.settings.adblockEnabled;
+  adblockCounterEl.textContent = `${state.blockedRequests.toLocaleString()} blocked`;
   setCustomTitlebarEl.checked = state.settings.customTitlebar;
   setOpenExternalEl.checked = state.settings.openExternalInBrowser;
   setShortcutHintsEl.checked = state.settings.showShortcutHints;
   setConfirmRemoveEl.checked = state.settings.confirmBeforeRemove;
 
-  setSidebarWidthEl.querySelectorAll("button").forEach((btn) => {
-    btn.classList.toggle("active", Number(btn.dataset.width) === state.settings.sidebarWidth);
+  setSidebarWidthEl.value = String(state.settings.sidebarWidth);
+  sidebarWidthValEl.textContent = `${Math.round(state.settings.sidebarWidth)}px`;
+  setIconSizeEl.value = String(state.settings.iconSize || 42);
+  iconSizeValEl.textContent = `${Math.round(state.settings.iconSize || 42)}px`;
+
+  setDefaultDarkModeEl.querySelectorAll("button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.dm === (state.settings.defaultDarkMode || "native-dark"));
   });
 
   setIconPackEl.querySelectorAll("button").forEach((btn) => {
@@ -449,6 +474,8 @@ function renderSettingsModal() {
 
 async function openSettingsModal() {
   await closeAllOverlays();
+  // Refresh latest blocked-requests count from Rust
+  state = await invoke<AppStateSnapshot>("get_state");
   renderSettingsModal();
   modalSettingsEl.classList.remove("hidden");
   await setOverlayOpen(true);
@@ -710,6 +737,7 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       iconColor: editingColor,
       emojiTag: editingEmoji,
       zoomFactor: editingZoom,
+      darkMode: editingDarkMode,
     },
   });
   await closeAllOverlays();
@@ -741,6 +769,15 @@ document.getElementById("svc-zoom-reset")!.addEventListener("click", () => {
   svcZoomLabelEl.textContent = "100%";
 });
 
+svcDarkModeEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const dm = btn.dataset.dm as DarkModePolicy | undefined;
+    if (!dm) return;
+    editingDarkMode = dm;
+    svcDarkModeEl.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+  });
+});
+
 // App settings controls
 document.querySelectorAll(".settings-tab").forEach((tab) => {
   tab.addEventListener("click", () => {
@@ -752,6 +789,9 @@ document.querySelectorAll(".settings-tab").forEach((tab) => {
   });
 });
 
+setAdblockEl.addEventListener("change", () => {
+  void saveSettingsPatch({ adblockEnabled: setAdblockEl.checked });
+});
 setCustomTitlebarEl.addEventListener("change", () => {
   void saveSettingsPatch({ customTitlebar: setCustomTitlebarEl.checked });
 });
@@ -765,9 +805,28 @@ setConfirmRemoveEl.addEventListener("change", () => {
   void saveSettingsPatch({ confirmBeforeRemove: setConfirmRemoveEl.checked });
 });
 
-setSidebarWidthEl.querySelectorAll("button").forEach((btn) => {
+setSidebarWidthEl.addEventListener("input", () => {
+  const val = Number(setSidebarWidthEl.value);
+  sidebarWidthValEl.textContent = `${val}px`;
+  document.documentElement.style.setProperty("--sidebar-width", `${val}px`);
+});
+setSidebarWidthEl.addEventListener("change", () => {
+  void saveSettingsPatch({ sidebarWidth: Number(setSidebarWidthEl.value) });
+});
+
+setIconSizeEl.addEventListener("input", () => {
+  const val = Number(setIconSizeEl.value);
+  iconSizeValEl.textContent = `${val}px`;
+  document.documentElement.style.setProperty("--icon-size", `${val}px`);
+});
+setIconSizeEl.addEventListener("change", () => {
+  void saveSettingsPatch({ iconSize: Number(setIconSizeEl.value) });
+});
+
+setDefaultDarkModeEl.querySelectorAll("button").forEach((btn) => {
   btn.addEventListener("click", () => {
-    void saveSettingsPatch({ sidebarWidth: Number(btn.dataset.width) });
+    const dm = btn.dataset.dm as DarkModePolicy | undefined;
+    if (dm) void saveSettingsPatch({ defaultDarkMode: dm });
   });
 });
 

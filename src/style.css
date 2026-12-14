@@ -15,6 +15,7 @@
   --danger: #f87171;
   --success: #34d399;
   --sidebar-width: 64px;
+  --icon-size: 42px;
   --titlebar-height: 36px;
 }
 
@@ -203,9 +204,9 @@ body,
 /* Liquid-Glass Service Tile (distinct from flat solid squares) */
 .service-item {
   position: relative;
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
+  width: min(var(--icon-size), calc(var(--sidebar-width) - 14px));
+  height: min(var(--icon-size), calc(var(--sidebar-width) - 14px));
+  border-radius: calc(min(var(--icon-size), calc(var(--sidebar-width) - 14px)) * 0.3);
   border: 1px solid var(--border-hairline);
   background:
     radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--svc-color) 28%, transparent), transparent 72%),
@@ -262,6 +263,11 @@ body,
 
 .service-item.drag-over {
   box-shadow: 0 -2.5px 0 0 var(--accent-bright);
+}
+
+.service-item svg {
+  width: 50%;
+  height: 50%;
 }
 
 .emoji-badge {
@@ -1605,4 +1611,40 @@ kbd {
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.stat-pill {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-bright);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.slider-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-bright);
+  min-width: 44px;
+  text-align: right;
+}
+
+.range-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin-top: 4px;
 }

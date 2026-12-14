@@ -169,6 +169,15 @@
                 <button type="button" id="svc-zoom-reset" class="ghost-btn">Reset</button>
               </div>
             </div>
+
+            <div class="field">
+              <label>Website dark mode <span class="muted">(Native or Force Dark CSS)</span></label>
+              <div class="segmented" id="svc-dark-mode">
+                <button type="button" data-dm="system">System</button>
+                <button type="button" data-dm="native-dark">Native Dark</button>
+                <button type="button" data-dm="force-dark">Force Dark CSS</button>
+              </div>
+            </div>
           </section>
 
           <div class="modal-footer-split">
@@ -195,16 +204,72 @@
 
         <div class="settings-shell">
           <nav class="settings-nav" aria-label="Settings sections">
-            <button class="settings-tab active" data-tab="appearance">Appearance</button>
-            <button class="settings-tab" data-tab="general">General</button>
+            <button class="settings-tab active" data-tab="general">General</button>
+            <button class="settings-tab" data-tab="appearance">Appearance</button>
             <button class="settings-tab" data-tab="services">Services</button>
             <button class="settings-tab" data-tab="storage">Storage &amp; Data</button>
             <button class="settings-tab" data-tab="shortcuts">Shortcuts &amp; About</button>
           </nav>
 
           <div class="settings-content">
-            <!-- Appearance (Layout, Theme, Accent, Icon Pack, Window Chrome) -->
-            <div class="settings-pane active" data-pane="appearance">
+            <!-- General (First Tab) -->
+            <div class="settings-pane active" data-pane="general">
+              <h3>General</h3>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">
+                    Built-in Ad &amp; Tracker Blocker
+                    <span id="adblock-counter" class="stat-pill">0 blocked</span>
+                  </div>
+                  <div class="setting-desc">Blocks ads &amp; trackers natively at the WebView2 network layer using uBlock / EasyList rules (zero extension RAM overhead).</div>
+                </div>
+                <label class="switch">
+                  <input id="set-adblock" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Open external links in default browser</div>
+                  <div class="setting-desc">Routes external links to your Windows browser while keeping OAuth logins inside the app.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-open-external" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Show keyboard shortcut hints</div>
+                  <div class="setting-desc">Include <code>Ctrl+1..9</code> hints in sidebar tooltips.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-shortcut-hints" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Confirm before removing a service</div>
+                  <div class="setting-desc">Prompt before deleting a service and its isolated local profile folder.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-confirm-remove" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="coming-card">
+                <strong>Coming in v0.5.0:</strong> Minimize to system tray, unread red dot &amp; badges, Quiet Hours, and Start with Windows.
+              </div>
+            </div>
+
+            <!-- Appearance (Layout, Theme, Accent, Icon Pack, Sliders, Dark Mode, Chrome) -->
+            <div class="settings-pane" data-pane="appearance">
               <h3>Appearance</h3>
 
               <div class="setting-block">
@@ -304,6 +369,18 @@
 
               <div class="setting-row">
                 <div>
+                  <div class="setting-title">Default website dark mode</div>
+                  <div class="setting-desc">Applied to newly added services (override any site in its Customize menu).</div>
+                </div>
+                <div class="segmented" id="set-default-dark-mode">
+                  <button type="button" data-dm="system">System</button>
+                  <button type="button" data-dm="native-dark">Native Dark</button>
+                  <button type="button" data-dm="force-dark">Force CSS</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
                   <div class="setting-title">Integrated glass titlebar</div>
                   <div class="setting-desc">Use Trelli's frosted top bar. Disable anytime to restore the native Windows titlebar.</div>
                 </div>
@@ -313,52 +390,26 @@
                 </label>
               </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Vertical rail width</div>
-                  <div class="setting-desc">Adjust the left/right rail density.</div>
+              <div class="setting-block">
+                <div class="slider-header">
+                  <div>
+                    <div class="setting-title">Sidebar width</div>
+                    <div class="setting-desc">Smoothly size the vertical rail (48px – 96px).</div>
+                  </div>
+                  <span id="sidebar-width-val" class="slider-val">64px</span>
                 </div>
-                <div class="segmented" id="set-sidebar-width">
-                  <button type="button" data-width="56">Compact</button>
-                  <button type="button" data-width="64">Default</button>
-                  <button type="button" data-width="76">Wide</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="settings-pane" data-pane="general">
-              <h3>General</h3>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Open external links in default browser</div>
-                  <div class="setting-desc">Routes external links to your Windows browser while keeping OAuth logins inside the app.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-open-external" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
+                <input id="set-sidebar-width" class="range-slider" type="range" min="48" max="96" step="2" value="64" />
               </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Show keyboard shortcut hints</div>
-                  <div class="setting-desc">Include <code>Ctrl+1..9</code> hints in sidebar tooltips.</div>
+              <div class="setting-block">
+                <div class="slider-header">
+                  <div>
+                    <div class="setting-title">Icon size</div>
+                    <div class="setting-desc">Scale service tiles &amp; glyphs (32px – 64px).</div>
+                  </div>
+                  <span id="icon-size-val" class="slider-val">42px</span>
                 </div>
-                <label class="switch">
-                  <input id="set-shortcut-hints" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Confirm before removing a service</div>
-                  <div class="setting-desc">Prompt before deleting a service and its isolated local profile folder.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-confirm-remove" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
+                <input id="set-icon-size" class="range-slider" type="range" min="32" max="64" step="2" value="42" />
               </div>
             </div>
 

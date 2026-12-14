@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_SIDEBAR_WIDTH: f64 = 64.0;
+pub const DEFAULT_ICON_SIZE: f64 = 42.0;
 pub const CUSTOM_TITLEBAR_HEIGHT: f64 = 36.0;
 pub const HORIZONTAL_BAR_HEIGHT: f64 = 52.0;
 
@@ -20,10 +21,17 @@ pub struct ServiceInstance {
     pub emoji_tag: Option<String>,
     #[serde(default = "default_zoom")]
     pub zoom_factor: f64,
+    /// `"system"` | `"native-dark"` | `"force-dark"`
+    #[serde(default = "default_dark_mode")]
+    pub dark_mode: String,
 }
 
 fn default_zoom() -> f64 {
     1.0
+}
+
+fn default_dark_mode() -> String {
+    "native-dark".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +41,8 @@ pub struct AppSettings {
     pub custom_titlebar: bool,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f64,
+    #[serde(default = "default_icon_size")]
+    pub icon_size: f64,
     #[serde(default = "default_layout_mode")]
     pub layout_mode: String,
     #[serde(default = "default_theme")]
@@ -41,6 +51,10 @@ pub struct AppSettings {
     pub custom_accent: Option<String>,
     #[serde(default = "default_icon_pack")]
     pub icon_pack: String,
+    #[serde(default = "default_dark_mode")]
+    pub default_dark_mode: String,
+    #[serde(default = "default_true")]
+    pub adblock_enabled: bool,
     #[serde(default = "default_true")]
     pub open_external_in_browser: bool,
     #[serde(default = "default_true")]
@@ -55,6 +69,10 @@ fn default_true() -> bool {
 
 fn default_sidebar_width() -> f64 {
     DEFAULT_SIDEBAR_WIDTH
+}
+
+fn default_icon_size() -> f64 {
+    DEFAULT_ICON_SIZE
 }
 
 fn default_layout_mode() -> String {
@@ -74,10 +92,13 @@ impl Default for AppSettings {
         Self {
             custom_titlebar: true,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            icon_size: DEFAULT_ICON_SIZE,
             layout_mode: default_layout_mode(),
             theme: default_theme(),
             custom_accent: None,
             icon_pack: default_icon_pack(),
+            default_dark_mode: default_dark_mode(),
+            adblock_enabled: true,
             open_external_in_browser: true,
             show_shortcut_hints: true,
             confirm_before_remove: true,
@@ -163,6 +184,9 @@ mod tests {
         assert_eq!(parsed.services.len(), 1);
         assert_eq!(parsed.services[0].emoji_tag, None);
         assert_eq!(parsed.services[0].zoom_factor, 1.0);
+        assert_eq!(parsed.services[0].dark_mode, "native-dark");
+        assert_eq!(parsed.settings.icon_size, DEFAULT_ICON_SIZE);
+        assert!(parsed.settings.adblock_enabled);
         assert_eq!(parsed.settings.layout_mode, "vertical-left");
         assert_eq!(parsed.settings.theme, "liquid-glass");
         assert!(parsed.settings.custom_titlebar);

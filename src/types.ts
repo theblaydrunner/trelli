@@ -1,3 +1,5 @@
+export type DarkModePolicy = "system" | "native-dark" | "force-dark";
+
 export interface ServiceInstance {
   id: string;
   catalogId: string;
@@ -7,6 +9,7 @@ export interface ServiceInstance {
   iconLabel: string;
   emojiTag?: string | null;
   zoomFactor: number;
+  darkMode: DarkModePolicy;
 }
 
 export type IconPack = "glass" | "oled-neon" | "vivid" | "mono";
@@ -28,10 +31,13 @@ export type ThemeId =
 export interface AppSettings {
   customTitlebar: boolean;
   sidebarWidth: number;
+  iconSize: number;
   layoutMode: LayoutMode;
   theme: ThemeId;
   customAccent?: string | null;
   iconPack: IconPack;
+  defaultDarkMode: DarkModePolicy;
+  adblockEnabled: boolean;
   openExternalInBrowser: boolean;
   showShortcutHints: boolean;
   confirmBeforeRemove: boolean;
@@ -43,6 +49,7 @@ export interface AppStateSnapshot {
   settings: AppSettings;
   dataDir: string;
   version: string;
+  blockedRequests: number;
 }
 
 export type CatalogCategory =

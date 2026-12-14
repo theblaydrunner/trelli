@@ -1,3 +1,4 @@
+use crate::adblock::AdBlocker;
 use crate::config::{profile_dir, ServiceInstance, HORIZONTAL_BAR_HEIGHT};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
@@ -12,6 +13,43 @@ pub struct LayoutMetrics {
 
 pub fn service_label(service_id: &str) -> String {
     format!("svc-{service_id}")
+}
+
+fn force_dark_init_script(enabled: bool) -> String {
+    format!(
+        r#"(function() {{
+  const STYLE_ID = 'trelli-force-dark-style';
+  const CSS = `
+    html {{
+      filter: invert(0.92) hue-rotate(180deg) !important;
+      background: #111318 !important;
+    }}
+    img, video, picture, canvas, iframe, [style*="background-image"] {{
+      filter: invert(1) hue-rotate(180deg) !important;
+    }}
+  `;
+  window.__trelliSetForceDark = function(on) {{
+    let el = document.getElementById(STYLE_ID);
+    if (on) {{
+      if (!el) {{
+        el = document.createElement('style');
+        el.id = STYLE_ID;
+        el.textContent = CSS;
+        (document.head || document.documentElement).appendChild(el);
+      }}
+    }} else if (el) {{
+      el.remove();
+    }}
+  }};
+  if ({enabled}) {{
+    if (document.documentElement) {{
+      window.__trelliSetForceDark(true);
+    }} else {{
+      document.addEventListener('DOMContentLoaded', () => window.__trelliSetForceDark(true), {{ once: true }});
+    }}
+  }}
+}})();"#
+    )
 }
 
 fn base_domain(host: &str) -> String {
@@ -101,7 +139,6 @@ pub fn compute_bounds(
             LogicalPosition::new(0.0, tb),
             LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb).max(1.0)),
         ),
-        // Default: vertical-left
         _ => (
             LogicalPosition::new(sw, tb),
             LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb).max(1.0)),
@@ -129,9 +166,49 @@ pub fn content_bounds(
 }
 
 #[cfg(windows)]
-fn attach_shortcut_hook(webview: &tauri::Webview, app: AppHandle) {
-    use webview2_com::AcceleratorKeyPressedEventHandler;
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+fn apply_preferred_color_scheme(webview: &tauri::Webview, dark_mode: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_13, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+    };
+    use windows::core::Interface;
+
+    let prefer_dark = dark_mode == "native-dark" || dark_mode == "force-dark";
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = core13.Profile() {
+                    let scheme = if prefer_dark {
+                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                    } else {
+                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO
+                    };
+                    let _ = profile.SetPreferredColorScheme(scheme);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn apply_preferred_color_scheme(_webview: &tauri::Webview, _dark_mode: &str) {}
+
+#[cfg(windows)]
+fn attach_native_hooks(
+    webview: &tauri::Webview,
+    app: AppHandle,
+    adblocker: AdBlocker,
+    dark_mode: String,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_13, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    };
+    use webview2_com::{
+        take_pwstr, AcceleratorKeyPressedEventHandler, WebResourceRequestedEventHandler,
+    };
+    use windows::core::{w, Interface, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, VK_ADD, VK_CONTROL, VK_MENU, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS,
         VK_SHIFT, VK_SUBTRACT,
@@ -139,62 +216,123 @@ fn attach_shortcut_hook(webview: &tauri::Webview, app: AppHandle) {
 
     let _ = webview.with_webview(move |platform_wv| unsafe {
         let controller = platform_wv.controller();
-        let mut token = 0i64;
-        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
-            let Some(args) = args else {
-                return Ok(());
-            };
+        let env = platform_wv.environment();
 
-            let mut kind = Default::default();
-            if args.KeyEventKind(&mut kind).is_err() || kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
-                return Ok(());
-            }
+        // 1. Native keyboard shortcuts even when child webview has focus
+        let mut key_token = 0i64;
+        let key_app = app.clone();
+        let key_handler =
+            AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
 
-            let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
-            let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
-            let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
-            if !ctrl_down || alt_down || shift_down {
-                return Ok(());
-            }
-
-            let mut vk = 0u32;
-            if args.VirtualKey(&mut vk).is_err() {
-                return Ok(());
-            }
-
-            let shortcut: Option<String> = match vk {
-                0x31..=0x39 => Some(format!("switch:{}", vk - 0x31)),
-                0x30 => Some("zoom:reset".to_string()), // Ctrl+0
-                0x52 => Some("reload".to_string()),     // Ctrl+R
-                0x4E => Some("add".to_string()),        // Ctrl+N
-                v if v == VK_OEM_COMMA.0 as u32 => Some("settings".to_string()),
-                v if v == VK_OEM_PLUS.0 as u32 || v == VK_ADD.0 as u32 => {
-                    Some("zoom:in".to_string())
+                let mut kind = Default::default();
+                if args.KeyEventKind(&mut kind).is_err()
+                    || kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                {
+                    return Ok(());
                 }
-                v if v == VK_OEM_MINUS.0 as u32 || v == VK_SUBTRACT.0 as u32 => {
-                    Some("zoom:out".to_string())
-                }
-                _ => None,
-            };
 
-            if let Some(action) = shortcut {
-                let _ = app.emit("trelli://shortcut", action);
-                let _ = args.SetHandled(true);
+                let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
+                let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                if !ctrl_down || alt_down || shift_down {
+                    return Ok(());
+                }
+
+                let mut vk = 0u32;
+                if args.VirtualKey(&mut vk).is_err() {
+                    return Ok(());
+                }
+
+                let shortcut: Option<String> = match vk {
+                    0x31..=0x39 => Some(format!("switch:{}", vk - 0x31)),
+                    0x30 => Some("zoom:reset".to_string()),
+                    0x52 => Some("reload".to_string()),
+                    0x4E => Some("add".to_string()),
+                    v if v == VK_OEM_COMMA.0 as u32 => Some("settings".to_string()),
+                    v if v == VK_OEM_PLUS.0 as u32 || v == VK_ADD.0 as u32 => {
+                        Some("zoom:in".to_string())
+                    }
+                    v if v == VK_OEM_MINUS.0 as u32 || v == VK_SUBTRACT.0 as u32 => {
+                        Some("zoom:out".to_string())
+                    }
+                    _ => None,
+                };
+
+                if let Some(action) = shortcut {
+                    let _ = key_app.emit("trelli://shortcut", action);
+                    let _ = args.SetHandled(true);
+                }
+
+                Ok(())
+            }));
+        let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
+
+        if let Ok(core) = controller.CoreWebView2() {
+            // 2. Native WebView2 Preferred Color Scheme (prefers-color-scheme: dark)
+            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = core13.Profile() {
+                    let scheme = if dark_mode == "native-dark" || dark_mode == "force-dark" {
+                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                    } else {
+                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO
+                    };
+                    let _ = profile.SetPreferredColorScheme(scheme);
+                }
             }
 
-            Ok(())
-        }));
-        let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+            // 3. Native Network-Layer Ad & Tracker Blocker (uBlock / EasyList rules)
+            let _ = core
+                .AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            let mut req_token = 0i64;
+            let req_handler =
+                WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    if !adblocker.is_enabled() {
+                        return Ok(());
+                    }
+                    if let Ok(req) = args.Request() {
+                        let mut uri_ptr = PWSTR::null();
+                        if req.Uri(&mut uri_ptr).is_ok() {
+                            let uri = take_pwstr(uri_ptr);
+                            if adblocker.should_block(&uri) {
+                                adblocker.record_block();
+                                if let Ok(resp) = env.CreateWebResourceResponse(
+                                    None,
+                                    403,
+                                    w!("Blocked"),
+                                    w!(""),
+                                ) {
+                                    let _ = args.SetResponse(&resp);
+                                }
+                            }
+                        }
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_WebResourceRequested(&req_handler, &mut req_token);
+        }
     });
 }
 
 #[cfg(not(windows))]
-fn attach_shortcut_hook(_webview: &tauri::Webview, _app: AppHandle) {}
+fn attach_native_hooks(
+    _webview: &tauri::Webview,
+    _app: AppHandle,
+    _adblocker: AdBlocker,
+    _dark_mode: String,
+) {
+}
 
 pub fn ensure_service_webview(
     app: &AppHandle,
     service: &ServiceInstance,
     layout: &LayoutMetrics,
+    adblocker: &AdBlocker,
     open_external_in_browser: bool,
     visible: bool,
 ) -> Result<(), String> {
@@ -225,10 +363,12 @@ pub fn ensure_service_webview(
 
     let nav_base = service_base.clone();
     let popup_base = service_base;
+    let init_script = force_dark_init_script(service.dark_mode == "force-dark");
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
         .disable_drag_drop_handler()
+        .initialization_script(&init_script)
         .on_navigation(move |url| {
             if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
                 true
@@ -262,7 +402,12 @@ pub fn ensure_service_webview(
         .map_err(|e| format!("Failed to create child webview for '{}': {e}", service.name))?;
 
     let _ = webview.set_zoom(service.zoom_factor.clamp(0.5, 2.0));
-    attach_shortcut_hook(&webview, app.clone());
+    attach_native_hooks(
+        &webview,
+        app.clone(),
+        adblocker.clone(),
+        service.dark_mode.clone(),
+    );
 
     if visible {
         let _ = webview.show();
@@ -274,12 +419,23 @@ pub fn ensure_service_webview(
     Ok(())
 }
 
+pub fn apply_service_dark_mode(app: &AppHandle, service_id: &str, dark_mode: &str) {
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        apply_preferred_color_scheme(&wv, dark_mode);
+        let force = dark_mode == "force-dark";
+        let _ = wv.eval(format!(
+            "window.__trelliSetForceDark && window.__trelliSetForceDark({force});"
+        ));
+    }
+}
+
 pub fn sync_visibility(
     app: &AppHandle,
     services: &[ServiceInstance],
     active_service_id: Option<&str>,
     overlay_open: bool,
     layout: &LayoutMetrics,
+    adblocker: &AdBlocker,
     open_external_in_browser: bool,
 ) {
     let bounds = content_bounds(app, layout).ok();
@@ -300,7 +456,8 @@ pub fn sync_visibility(
                 let _ = wv.hide();
             }
         } else if is_active {
-            let _ = ensure_service_webview(app, svc, layout, open_external_in_browser, true);
+            let _ =
+                ensure_service_webview(app, svc, layout, adblocker, open_external_in_browser, true);
         }
     }
 }
