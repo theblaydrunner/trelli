@@ -30,14 +30,13 @@
 
 ---
 
-## Highlights (`v0.6.0`)
-- **Shared Low-RAM WebView2 Engine + Auto-Isolated Multi-Account:** Unique apps share one browser/GPU/network process group (~65% less RAM), while adding a 2nd account of any service automatically isolates its profile.
+## Highlights (`v0.8.0`)
+- **Shared Low-RAM WebView2 Engine + Auto-Isolated Multi-Account:** Unique apps share one browser/GPU/network process group (~65% less RAM) with deterministic upgrade-safe session persistence, while adding a 2nd account of any service automatically isolates its profile.
 - **RAM-Saving Sleep Mode & Auto-Sleep Timers:** Middle-click any icon (or right-click → *Put to sleep*) to reclaim RAM immediately, or set per-service idle auto-sleep (*15m / 30m / 1h / 2h*).
-- **Moddable Layouts, Draggable Sidebar & Mini Mode:** Switch live between **Left Rail**, **Right Rail**, **Top Bar**, and **Bottom Dock**, drag the sidebar edge to resize live, or toggle **Mini Mode** (`42px` rail / `26px` icons).
-- **8 Crafted Themes + 4 Icon Packs:** *Liquid Glass, Apple Light, OLED Black, Ocean, Forest, Lavender, Sakura, Paper* + custom accents + *Glass Prism, Neon Glow, Solid Vivid, Minimal Mono* + optional **Glass vs. Native Titlebar**.
-- **System Tray, Live Unread Badges, Red Dot & Quiet Hours:** Minimize-to-tray, event-driven unread counts (0% CPU polling), red dot on tray & Windows taskbar, per-service mute, DND, 1-hour Pause, Quiet Hours, and 1-click *Test Badge*.
+- **Deep Appearance Customization:** 4 Moddable Layouts (**Left Rail, Right Rail, Top Bar, Bottom Dock**), Draggable Sidebar Edge, crisp **Mini Mode**, 8 Themes + custom accents, 4 Icon Packs, 4 Tile Shapes, 4 System Tray Icon Styles, Glass Blur intensity, Icon Spacing slider, Horizontal Tab Labels, and Service Groups with auto/manual dividers.
+- **System Tray, Live Unread Badges, Red Dot & Quiet Hours:** Minimize-to-tray, event-driven unread counts (0% CPU polling) shown on sidebar icons & Settings → Services, red dot on tray & Windows taskbar, per-service mute, DND, 1-hour Pause, Quiet Hours, and 1-click *Test Badge*.
 - **Built-In Native Ad & Tracker Blocker + Per-Site Dark Mode:** Network-layer WebView2 uBlock/EasyList blocking (zero JS extension RAM) + *System / Native Dark / Force Dark CSS* per site.
-- **Power Shortcuts & Startup:** `Ctrl+K` Quick Switcher, `Ctrl+1..9`, `Ctrl + +`/`-`/`0` per-service zoom, *Launch with Windows*, and *Start minimized to tray*.
+- **Backup/Restore, Update Checker & Power Shortcuts:** Export/Restore local `.json` backups, dedicated **About** tab with live GitHub *Check for Updates*, `Ctrl+K` Quick Switcher, `Ctrl+1..9`, `Ctrl + +`/`-`/`0` per-service zoom, *Launch with Windows*, and *Start minimized to tray*.
 
 ---
 

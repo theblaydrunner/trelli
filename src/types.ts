@@ -14,9 +14,14 @@ export interface ServiceInstance {
   muteDuringQuietHours: boolean;
   autoSleepMinutes?: number | null;
   isolatedProfile: boolean;
+  group?: string | null;
+  dividerAfter: boolean;
 }
 
 export type IconPack = "glass" | "oled-neon" | "vivid" | "mono";
+export type TileShape = "squircle" | "rounded" | "circle" | "sharp";
+export type GlassBlur = "off" | "subtle" | "full";
+export type TrayIconStyle = "glass" | "mono-white" | "neon-cyan" | "minimal-dot";
 export type LayoutMode =
   | "vertical-left"
   | "vertical-right"
@@ -41,6 +46,13 @@ export interface AppSettings {
   theme: ThemeId;
   customAccent?: string | null;
   iconPack: IconPack;
+  tileShape: TileShape;
+  iconGap: number;
+  glassBlur: GlassBlur;
+  showActiveGlow: boolean;
+  showHorizontalLabels: boolean;
+  showTitlebarPill: boolean;
+  trayIconStyle: TrayIconStyle;
   defaultDarkMode: DarkModePolicy;
   adblockEnabled: boolean;
   minimizeToTray: boolean;

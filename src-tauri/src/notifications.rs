@@ -95,46 +95,115 @@ pub fn parse_unread_from_title(title: &str) -> u32 {
     0
 }
 
-pub fn normal_tray_icon() -> Option<Image<'static>> {
-    Image::from_bytes(include_bytes!("../icons/32x32.png"))
-        .ok()
-        .map(|img| img.to_owned())
+fn build_styled_tray_rgba(style: &str) -> Option<(Vec<u8>, u32, u32)> {
+    match style {
+        "mono-white" | "neon-cyan" | "minimal-dot" => {
+            let w = 32u32;
+            let h = 32u32;
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+
+            let set_px = |buf: &mut [u8], x: u32, y: u32, r: u8, g: u8, b: u8, a: u8| {
+                if x < w && y < h {
+                    let idx = ((y * w + x) * 4) as usize;
+                    buf[idx] = r;
+                    buf[idx + 1] = g;
+                    buf[idx + 2] = b;
+                    buf[idx + 3] = a;
+                }
+            };
+
+            if style == "minimal-dot" {
+                for y in 0..h {
+                    for x in 0..w {
+                        let dx = (x as f32 + 0.5) - 16.0;
+                        let dy = (y as f32 + 0.5) - 16.0;
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if (7.5..=12.5).contains(&d) {
+                            set_px(&mut rgba, x, y, 56, 189, 248, 255);
+                        } else if d < 7.5 {
+                            set_px(&mut rgba, x, y, 15, 23, 42, 235);
+                        }
+                    }
+                }
+            } else {
+                let (fg_r, fg_g, fg_b, bg_on) = if style == "neon-cyan" {
+                    (56u8, 189u8, 248u8, true)
+                } else {
+                    (248u8, 250u8, 252u8, false)
+                };
+
+                if bg_on {
+                    for y in 2..30 {
+                        for x in 2..30 {
+                            set_px(&mut rgba, x, y, 5, 8, 14, 245);
+                        }
+                    }
+                    // Neon border
+                    for i in 2..30 {
+                        set_px(&mut rgba, i, 2, fg_r, fg_g, fg_b, 255);
+                        set_px(&mut rgba, i, 29, fg_r, fg_g, fg_b, 255);
+                        set_px(&mut rgba, 2, i, fg_r, fg_g, fg_b, 255);
+                        set_px(&mut rgba, 29, i, fg_r, fg_g, fg_b, 255);
+                    }
+                }
+
+                // Crisp geometric "T"
+                for y in 7..12 {
+                    for x in 7..25 {
+                        set_px(&mut rgba, x, y, fg_r, fg_g, fg_b, 255);
+                    }
+                }
+                for y in 12..26 {
+                    for x in 13..19 {
+                        set_px(&mut rgba, x, y, fg_r, fg_g, fg_b, 255);
+                    }
+                }
+            }
+
+            Some((rgba, w, h))
+        }
+        _ => {
+            let base = Image::from_bytes(include_bytes!("../icons/32x32.png")).ok()?;
+            Some((base.rgba().to_vec(), base.width(), base.height()))
+        }
+    }
 }
 
-/// Builds a 32x32 tray icon with a crisp anti-aliased red notification dot in the top-right corner.
-pub fn unread_tray_icon() -> Option<Image<'static>> {
-    let base = Image::from_bytes(include_bytes!("../icons/32x32.png")).ok()?;
-    let w = base.width();
-    let h = base.height();
-    let mut rgba = base.rgba().to_vec();
+pub fn styled_tray_icon(style: &str, unread: bool) -> Option<Image<'static>> {
+    let (mut rgba, w, h) = build_styled_tray_rgba(style)?;
 
-    let cx = (w as f32) * 0.77;
-    let cy = (h as f32) * 0.24;
-    let r_outer = (w as f32) * 0.24;
-    let r_inner = (w as f32) * 0.18;
+    if unread {
+        let cx = (w as f32) * 0.77;
+        let cy = (h as f32) * 0.24;
+        let r_outer = (w as f32) * 0.24;
+        let r_inner = (w as f32) * 0.18;
 
-    for y in 0..h {
-        for x in 0..w {
-            let dx = (x as f32 + 0.5) - cx;
-            let dy = (y as f32 + 0.5) - cy;
-            let dist = (dx * dx + dy * dy).sqrt();
-            let idx = ((y * w + x) * 4) as usize;
-            if dist <= r_inner {
-                rgba[idx] = 239;     // #ef4444
-                rgba[idx + 1] = 68;
-                rgba[idx + 2] = 68;
-                rgba[idx + 3] = 255;
-            } else if dist <= r_outer {
-                // Dark separation ring for crisp contrast
-                rgba[idx] = 10;
-                rgba[idx + 1] = 12;
-                rgba[idx + 2] = 18;
-                rgba[idx + 3] = 240;
+        for y in 0..h {
+            for x in 0..w {
+                let dx = (x as f32 + 0.5) - cx;
+                let dy = (y as f32 + 0.5) - cy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let idx = ((y * w + x) * 4) as usize;
+                if dist <= r_inner {
+                    rgba[idx] = 239;
+                    rgba[idx + 1] = 68;
+                    rgba[idx + 2] = 68;
+                    rgba[idx + 3] = 255;
+                } else if dist <= r_outer {
+                    rgba[idx] = 10;
+                    rgba[idx + 1] = 12;
+                    rgba[idx + 2] = 18;
+                    rgba[idx + 3] = 240;
+                }
             }
         }
     }
 
     Some(Image::new_owned(rgba, w, h))
+}
+
+pub fn normal_tray_icon() -> Option<Image<'static>> {
+    styled_tray_icon("glass", false)
 }
 
 /// 16x16 Windows taskbar overlay badge (red dot).
@@ -197,10 +266,12 @@ mod tests {
 
     #[test]
     fn generates_valid_tray_and_taskbar_icons() {
-        assert!(normal_tray_icon().is_some());
-        let unread = unread_tray_icon().expect("unread tray icon should build");
-        assert_eq!(unread.width(), 32);
-        assert_eq!(unread.height(), 32);
+        for style in ["glass", "mono-white", "neon-cyan", "minimal-dot"] {
+            assert!(styled_tray_icon(style, false).is_some());
+            let unread = styled_tray_icon(style, true).expect("unread tray icon should build");
+            assert_eq!(unread.width(), 32);
+            assert_eq!(unread.height(), 32);
+        }
         let badge = taskbar_unread_badge();
         assert_eq!(badge.width(), 16);
     }

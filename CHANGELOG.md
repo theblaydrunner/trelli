@@ -2,6 +2,15 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.8.0] - 2026-12-15
+### Added
+- **Service Groups & Visual Dividers:** Assign services to groups (auto-adds hairline dividers between groups) or toggle manual *"Divider after"* in *Customize…* (works in both vertical and horizontal layouts).
+- **Live Unread Counts & Group Pills in Settings → Services:** See unread notification counts, group tags, and sleeping status right inside the Services manager.
+- **4 Customizable System Tray Icon Styles:** Switch live between *Glass*, *Mono White*, *Neon Cyan*, and *Minimal Ring* (all supporting the dynamic red unread dot).
+- **Backup & Restore Settings (`.json`):** Export and restore all services, groups, themes, layouts, and preferences locally in *Settings → Storage & Backup*.
+- **Dedicated `About` Tab + Live Update Checker:** Separated *About* from *Shortcuts* with a live GitHub Releases **"Check for Updates"** button and direct repo/issue links.
+- **Expanded Appearance Controls:** *Tile Shape* (Squircle / Rounded / Circle / Sharp), *Glass Blur Intensity* (Off / Subtle / Full), *Icon Spacing* slider (`4–18px`), *Active Tile Glow* toggle, *Horizontal Bar Tab Labels* toggle, and *Titlebar Active Pill* toggle.
+
 ## [0.7.0] - 2026-12-15
 ### Added
 - **Session-Persistence Upgrade Guarantee:** Locked deterministic `profiles/shared` vs `profiles/<id>` resolution with unit test verification so future Trelli updates never reset logins.

@@ -167,6 +167,16 @@
               <div id="color-picker" class="swatch-row"></div>
             </div>
 
+            <div class="field-row-split">
+              <div class="field">
+                <label for="svc-edit-group">Group <span class="muted">(optional, auto-adds divider)</span></label>
+                <input id="svc-edit-group" class="text-input" type="text" placeholder="e.g. Personal, Work, AI, Selling" maxlength="24" />
+              </div>
+              <div class="field" style="justify-content:flex-end">
+                <label class="inline-check"><input id="svc-edit-divider" type="checkbox" /><span>Divider after</span></label>
+              </div>
+            </div>
+
             <div class="field">
               <label>Page zoom <span class="muted">(Ctrl + / - / 0)</span></label>
               <div class="zoom-row">
@@ -251,8 +261,9 @@
             <button class="settings-tab active" data-tab="general">General</button>
             <button class="settings-tab" data-tab="appearance">Appearance</button>
             <button class="settings-tab" data-tab="services">Services</button>
-            <button class="settings-tab" data-tab="storage">Storage &amp; Data</button>
-            <button class="settings-tab" data-tab="shortcuts">Shortcuts &amp; About</button>
+            <button class="settings-tab" data-tab="storage">Storage &amp; Backup</button>
+            <button class="settings-tab" data-tab="shortcuts">Shortcuts</button>
+            <button class="settings-tab" data-tab="about">About</button>
           </nav>
 
           <div class="settings-content">
@@ -375,9 +386,6 @@
                 </label>
               </div>
 
-              <div class="coming-card">
-                <strong>Coming in v0.6.0:</strong> RAM-saving manual &amp; idle auto-sleep timers, <code>Ctrl+K</code> Quick Switcher, Launch with Windows, and Global Summon Hotkey.
-              </div>
             </div>
 
             <!-- Appearance (Layout, Theme, Accent, Icon Pack, Sliders, Dark Mode, Chrome) -->
@@ -481,6 +489,88 @@
 
               <div class="setting-row">
                 <div>
+                  <div class="setting-title">Tile shape</div>
+                  <div class="setting-desc">Choose the geometry of service icons.</div>
+                </div>
+                <div class="segmented" id="set-tile-shape">
+                  <button type="button" data-shape="squircle">Squircle</button>
+                  <button type="button" data-shape="rounded">Rounded</button>
+                  <button type="button" data-shape="circle">Circle</button>
+                  <button type="button" data-shape="sharp">Sharp</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">System tray icon style</div>
+                  <div class="setting-desc">Switch the Windows taskbar tray icon live (all support red unread dot).</div>
+                </div>
+                <div class="segmented" id="set-tray-style">
+                  <button type="button" data-tray="glass">Glass</button>
+                  <button type="button" data-tray="mono-white">Mono</button>
+                  <button type="button" data-tray="neon-cyan">Neon</button>
+                  <button type="button" data-tray="minimal-dot">Ring</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Glass blur intensity</div>
+                  <div class="setting-desc">Lower blur saves GPU on older laptops.</div>
+                </div>
+                <div class="segmented" id="set-glass-blur">
+                  <button type="button" data-blur="off">Off</button>
+                  <button type="button" data-blur="subtle">Subtle</button>
+                  <button type="button" data-blur="full">Full</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Active tile glow</div>
+                  <div class="setting-desc">Show luminous brand-tinted underglow behind the active service.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-active-glow" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Show names in Top / Bottom bar</div>
+                  <div class="setting-desc">Display service names beside icons when using horizontal layouts.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-horiz-labels" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Show active service pill in titlebar</div>
+                  <div class="setting-desc">Display the current service name badge in the glass titlebar.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-titlebar-pill" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-block">
+                <div class="slider-header">
+                  <div>
+                    <div class="setting-title">Icon spacing</div>
+                    <div class="setting-desc">Gap between service tiles (4px – 18px).</div>
+                  </div>
+                  <span id="icon-gap-val" class="slider-val">9px</span>
+                </div>
+                <input id="set-icon-gap" class="range-slider" type="range" min="4" max="18" step="1" value="9" />
+              </div>
+
+              <div class="setting-row">
+                <div>
                   <div class="setting-title">Default website dark mode</div>
                   <div class="setting-desc">Applied to newly added services (override any site in its Customize menu).</div>
                 </div>
@@ -550,6 +640,16 @@
                 <code id="storage-path" class="path-code"></code>
                 <button id="btn-open-data-dir" class="ghost-btn">Open in File Explorer</button>
               </div>
+
+              <div class="storage-box">
+                <div class="section-label">Backup &amp; Restore Settings</div>
+                <p class="pane-intro">Export your services, groups, themes, layouts, and preferences as a local JSON file — or restore them on a new PC.</p>
+                <div class="backup-actions">
+                  <button id="btn-export-backup" class="primary-btn">Export Backup (.json)</button>
+                  <button id="btn-import-backup" class="ghost-btn">Restore from Backup…</button>
+                  <input id="import-backup-file" type="file" accept="application/json,.json" class="hidden" />
+                </div>
+              </div>
             </div>
 
             <div class="settings-pane" data-pane="shortcuts">
@@ -564,9 +664,32 @@
                 <div class="shortcut-row"><span>Open Settings</span><kbd>Ctrl + ,</kbd></div>
                 <div class="shortcut-row"><span>Close modal or menu</span><kbd>Esc</kbd></div>
               </div>
-              <div class="about-box">
-                <div><strong>Trelli</strong> <span id="about-version" class="muted"></span></div>
-                <div class="muted">Open-source (MIT) · Rust + Tauri v2 + Windows WebView2</div>
+            </div>
+
+            <div class="settings-pane" data-pane="about">
+              <h3>About Trelli</h3>
+              <div class="about-hero">
+                <div class="about-hero-left">
+                  <div class="about-title">Trelli <span id="about-version" class="stat-pill"></span></div>
+                  <div class="muted">100% local, open-source (MIT) Windows messenger &amp; web-app hub built with Rust, Tauri v2 &amp; WebView2.</div>
+                </div>
+              </div>
+
+              <div class="storage-box">
+                <div class="section-label">Software Updates</div>
+                <div id="update-status" class="pane-intro">Check GitHub Releases for the latest version of Trelli.</div>
+                <div class="backup-actions">
+                  <button id="btn-check-updates" class="primary-btn">Check for Updates</button>
+                  <button id="btn-open-releases" class="ghost-btn hidden">Download Latest Release</button>
+                </div>
+              </div>
+
+              <div class="storage-box">
+                <div class="section-label">Open Source &amp; Community</div>
+                <div class="backup-actions">
+                  <button id="btn-open-github" class="ghost-btn">GitHub Repository</button>
+                  <button id="btn-open-issues" class="ghost-btn">Report a Bug / Request Feature</button>
+                </div>
               </div>
             </div>
           </div>

@@ -1,6 +1,6 @@
 [package]
 name = "trelli"
-version = "0.7.0"
+version = "0.8.0"
 description = "Ultra-lightweight, 100% local desktop messenger & web-app hub for Windows"
 authors = ["Trelli Contributors"]
 edition = "2021"

@@ -119,17 +119,18 @@ impl AppStateInner {
 
 pub fn refresh_tray_and_badges(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let (alert_total, snapshot) = {
+    let (alert_total, tray_style, snapshot) = {
         let inner = state.inner.lock().expect("state lock poisoned");
-        (inner.alertable_unread_total(), inner.snapshot(app))
+        (
+            inner.alertable_unread_total(),
+            inner.config.settings.tray_icon_style.clone(),
+            inner.snapshot(app),
+        )
     };
 
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let icon = if alert_total > 0 {
-            notifications::unread_tray_icon().or_else(notifications::normal_tray_icon)
-        } else {
-            notifications::normal_tray_icon()
-        };
+        let icon = notifications::styled_tray_icon(&tray_style, alert_total > 0)
+            .or_else(notifications::normal_tray_icon);
         if let Some(img) = icon {
             let _ = tray.set_icon(Some(img));
         }
@@ -207,6 +208,8 @@ struct UpdateServicePayload {
     muted: Option<bool>,
     mute_during_quiet_hours: Option<bool>,
     auto_sleep_minutes: Option<u32>,
+    group: Option<String>,
+    divider_after: Option<bool>,
 }
 
 #[tauri::command]
@@ -253,6 +256,8 @@ async fn add_service(
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
             isolated_profile: has_duplicate,
+            group: None,
+            divider_after: false,
         };
         inner.last_active.insert(service.id.clone(), Instant::now());
         inner.config.services.push(service.clone());
@@ -409,6 +414,10 @@ async fn update_service(
             svc.mute_during_quiet_hours = mq;
         }
         svc.auto_sleep_minutes = payload.auto_sleep_minutes.filter(|&m| m > 0);
+        svc.group = payload.group.filter(|g| !g.trim().is_empty());
+        if let Some(div) = payload.divider_after {
+            svc.divider_after = div;
+        }
         let z = svc.zoom_factor;
         let dm = svc.dark_mode.clone();
         save_config(&app, &inner.config)?;
@@ -677,6 +686,57 @@ async fn set_overlay_open(
 }
 
 #[tauri::command]
+fn export_config_json(state: State<'_, AppState>) -> Result<String, String> {
+    let inner = state.inner.lock().expect("state lock poisoned");
+    serde_json::to_string_pretty(&inner.config)
+        .map_err(|e| format!("Failed to serialize backup: {e}"))
+}
+
+#[tauri::command]
+async fn import_config_json(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    json: String,
+) -> Result<AppStateSnapshot, String> {
+    let imported: AppConfig =
+        serde_json::from_str(&json).map_err(|e| format!("Invalid Trelli backup JSON: {e}"))?;
+
+    let (services, active_id, sleeping, layout, adblocker, open_ext, custom_titlebar, snapshot) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.adblocker.set_enabled(imported.settings.adblock_enabled);
+        inner.config = imported;
+        inner.sleeping_ids.clear();
+        save_config(&app, &inner.config)?;
+        (
+            inner.config.services.clone(),
+            inner.config.active_service_id.clone(),
+            inner.sleeping_ids.clone(),
+            inner.layout(),
+            inner.adblocker.clone(),
+            inner.config.settings.open_external_in_browser,
+            inner.config.settings.custom_titlebar,
+            inner.snapshot(&app),
+        )
+    };
+
+    if let Some(win) = app.get_window("main") {
+        let _ = win.set_decorations(!custom_titlebar);
+    }
+    webviews::sync_visibility(
+        &app,
+        &services,
+        active_id.as_deref(),
+        &sleeping,
+        false,
+        &layout,
+        &adblocker,
+        open_ext,
+    );
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
 fn open_data_folder(app: AppHandle) -> Result<(), String> {
     let dir = data_root(&app)?;
     tauri_plugin_opener::open_path(dir, None::<&str>)
@@ -800,7 +860,16 @@ pub fn run() {
                     _ => {}
                 });
 
-            if let Some(icon) = notifications::normal_tray_icon() {
+            if let Some(icon) = notifications::styled_tray_icon(
+                &app.state::<AppState>()
+                    .inner
+                    .lock()
+                    .expect("state lock poisoned")
+                    .config
+                    .settings
+                    .tray_icon_style,
+                false,
+            ) {
                 tray_builder = tray_builder.icon(icon);
             }
             tray_builder.build(app)?;
@@ -912,6 +981,8 @@ pub fn run() {
             pause_notifications_1h,
             test_unread_badge,
             set_overlay_open,
+            export_config_json,
+            import_config_json,
             open_data_folder,
             open_external_url,
             quit_app,

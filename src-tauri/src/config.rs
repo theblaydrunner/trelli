@@ -34,6 +34,10 @@ pub struct ServiceInstance {
     /// When false, shares the single low-RAM WebView2 engine (~50% less RAM across unique apps).
     #[serde(default)]
     pub isolated_profile: bool,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub divider_after: bool,
 }
 
 fn default_zoom() -> f64 {
@@ -63,6 +67,20 @@ pub struct AppSettings {
     pub custom_accent: Option<String>,
     #[serde(default = "default_icon_pack")]
     pub icon_pack: String,
+    #[serde(default = "default_tile_shape")]
+    pub tile_shape: String,
+    #[serde(default = "default_icon_gap")]
+    pub icon_gap: f64,
+    #[serde(default = "default_glass_blur")]
+    pub glass_blur: String,
+    #[serde(default = "default_true")]
+    pub show_active_glow: bool,
+    #[serde(default)]
+    pub show_horizontal_labels: bool,
+    #[serde(default = "default_true")]
+    pub show_titlebar_pill: bool,
+    #[serde(default = "default_tray_style")]
+    pub tray_icon_style: String,
     #[serde(default = "default_dark_mode")]
     pub default_dark_mode: String,
     #[serde(default = "default_true")]
@@ -115,6 +133,22 @@ fn default_icon_pack() -> String {
     "glass".to_string()
 }
 
+fn default_tile_shape() -> String {
+    "squircle".to_string()
+}
+
+fn default_icon_gap() -> f64 {
+    9.0
+}
+
+fn default_glass_blur() -> String {
+    "full".to_string()
+}
+
+fn default_tray_style() -> String {
+    "glass".to_string()
+}
+
 fn default_quiet_start() -> String {
     "19:00".to_string()
 }
@@ -134,6 +168,13 @@ impl Default for AppSettings {
             theme: default_theme(),
             custom_accent: None,
             icon_pack: default_icon_pack(),
+            tile_shape: default_tile_shape(),
+            icon_gap: default_icon_gap(),
+            glass_blur: default_glass_blur(),
+            show_active_glow: true,
+            show_horizontal_labels: false,
+            show_titlebar_pill: true,
+            tray_icon_style: default_tray_style(),
             default_dark_mode: default_dark_mode(),
             adblock_enabled: true,
             minimize_to_tray: true,
@@ -333,6 +374,8 @@ mod tests {
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
             isolated_profile: false,
+            group: None,
+            divider_after: false,
         };
         assert_eq!(resolved_profile_folder(&svc), "shared");
         svc.isolated_profile = true;

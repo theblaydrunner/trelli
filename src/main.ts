@@ -13,10 +13,13 @@ import type {
   AppStateSnapshot,
   CatalogService,
   DarkModePolicy,
+  GlassBlur,
   IconPack,
   LayoutMode,
   ServiceInstance,
   ThemeId,
+  TileShape,
+  TrayIconStyle,
 } from "./types";
 
 let state: AppStateSnapshot = {
@@ -31,6 +34,13 @@ let state: AppStateSnapshot = {
     theme: "liquid-glass",
     customAccent: null,
     iconPack: "glass",
+    tileShape: "squircle",
+    iconGap: 9,
+    glassBlur: "full",
+    showActiveGlow: true,
+    showHorizontalLabels: false,
+    showTitlebarPill: true,
+    trayIconStyle: "glass",
     defaultDarkMode: "native-dark",
     adblockEnabled: true,
     minimizeToTray: true,
@@ -46,7 +56,7 @@ let state: AppStateSnapshot = {
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.6.0",
+  version: "0.8.0",
   blockedRequests: 0,
   unreadCounts: {},
   sleepingIds: [],
@@ -90,6 +100,8 @@ const svcDarkModeEl = document.getElementById("svc-dark-mode")!;
 const svcEditMutedEl = document.getElementById("svc-edit-muted") as HTMLInputElement;
 const svcEditQuietEl = document.getElementById("svc-edit-quiet") as HTMLInputElement;
 const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectElement;
+const svcEditGroupEl = document.getElementById("svc-edit-group") as HTMLInputElement;
+const svcEditDividerEl = document.getElementById("svc-edit-divider") as HTMLInputElement;
 const btnDndEl = document.getElementById("btn-dnd")!;
 const sidebarResizerEl = document.getElementById("sidebar-resizer")!;
 const modalQuickEl = document.getElementById("modal-quick")!;
@@ -111,6 +123,17 @@ const setAdblockEl = document.getElementById("set-adblock") as HTMLInputElement;
 const adblockCounterEl = document.getElementById("adblock-counter")!;
 const setCustomTitlebarEl = document.getElementById("set-custom-titlebar") as HTMLInputElement;
 const setMiniModeEl = document.getElementById("set-mini-mode") as HTMLInputElement;
+const setTileShapeEl = document.getElementById("set-tile-shape")!;
+const setTrayStyleEl = document.getElementById("set-tray-style")!;
+const setGlassBlurEl = document.getElementById("set-glass-blur")!;
+const setActiveGlowEl = document.getElementById("set-active-glow") as HTMLInputElement;
+const setHorizLabelsEl = document.getElementById("set-horiz-labels") as HTMLInputElement;
+const setTitlebarPillEl = document.getElementById("set-titlebar-pill") as HTMLInputElement;
+const setIconGapEl = document.getElementById("set-icon-gap") as HTMLInputElement;
+const iconGapValEl = document.getElementById("icon-gap-val")!;
+const importBackupFileEl = document.getElementById("import-backup-file") as HTMLInputElement;
+const updateStatusEl = document.getElementById("update-status")!;
+const btnOpenReleasesEl = document.getElementById("btn-open-releases")!;
 const setOpenExternalEl = document.getElementById("set-open-external") as HTMLInputElement;
 const setShortcutHintsEl = document.getElementById("set-shortcut-hints") as HTMLInputElement;
 const setConfirmRemoveEl = document.getElementById("set-confirm-remove") as HTMLInputElement;
@@ -159,6 +182,11 @@ function applyChromeSettings() {
   document.documentElement.dataset.layout = state.settings.layoutMode || "vertical-left";
   document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
   document.documentElement.dataset.mini = state.settings.miniMode ? "true" : "false";
+  document.documentElement.dataset.tileShape = state.settings.tileShape || "squircle";
+  document.documentElement.dataset.glassBlur = state.settings.glassBlur || "full";
+  document.documentElement.dataset.activeGlow = state.settings.showActiveGlow === false ? "false" : "true";
+  document.documentElement.dataset.horizLabels = state.settings.showHorizontalLabels ? "true" : "false";
+  document.documentElement.style.setProperty("--icon-gap", `${state.settings.iconGap || 9}px`);
   if (!state.settings.miniMode) {
     document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
     document.documentElement.style.setProperty("--icon-size", `${state.settings.iconSize || 42}px`);
@@ -176,7 +204,7 @@ function applyChromeSettings() {
   }
 
   const active = state.services.find((s) => s.id === state.activeServiceId);
-  if (active) {
+  if (active && state.settings.showTitlebarPill !== false) {
     titlebarActivePill.classList.remove("hidden");
     titlebarActiveDot.style.background = active.iconColor;
     titlebarActiveDot.style.boxShadow = `0 0 8px ${active.iconColor}`;
@@ -228,7 +256,8 @@ function renderSidebar() {
         : "";
     const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
     const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
-    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${unreadHtml}${sleepHtml}${badgeHtml}`;
+    const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
+    btn.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}`;
 
     btn.addEventListener("click", () => {
       void switchService(svc.id);
@@ -293,6 +322,16 @@ function renderSidebar() {
     });
 
     serviceListEl.appendChild(btn);
+
+    // Visual divider: manual dividerAfter OR automatic divider when group changes
+    const nextSvc = state.services[idx + 1];
+    const groupChanged =
+      nextSvc && (svc.group || "") !== (nextSvc.group || "") && (svc.group || nextSvc.group);
+    if (svc.dividerAfter || groupChanged) {
+      const div = document.createElement("div");
+      div.className = "rail-divider";
+      serviceListEl.appendChild(div);
+    }
   });
 
   emptyStateEl.classList.toggle("hidden", state.services.length > 0);
@@ -392,6 +431,8 @@ async function openServiceSettingsModal(serviceId: string) {
   svcEditMutedEl.checked = Boolean(svc.muted);
   svcEditQuietEl.checked = Boolean(svc.muteDuringQuietHours);
   svcEditSleepEl.value = String(svc.autoSleepMinutes || 0);
+  svcEditGroupEl.value = svc.group ?? "";
+  svcEditDividerEl.checked = Boolean(svc.dividerAfter);
   svcDarkModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.dm === editingDarkMode);
   });
@@ -488,6 +529,21 @@ function renderSettingsModal() {
   adblockCounterEl.textContent = `${state.blockedRequests.toLocaleString()} blocked`;
   setCustomTitlebarEl.checked = state.settings.customTitlebar;
   setMiniModeEl.checked = state.settings.miniMode;
+  setActiveGlowEl.checked = state.settings.showActiveGlow !== false;
+  setHorizLabelsEl.checked = Boolean(state.settings.showHorizontalLabels);
+  setTitlebarPillEl.checked = state.settings.showTitlebarPill !== false;
+  setIconGapEl.value = String(state.settings.iconGap || 9);
+  iconGapValEl.textContent = `${Math.round(state.settings.iconGap || 9)}px`;
+
+  setTileShapeEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.shape === (state.settings.tileShape || "squircle"));
+  });
+  setTrayStyleEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tray === (state.settings.trayIconStyle || "glass"));
+  });
+  setGlassBlurEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.blur === (state.settings.glassBlur || "full"));
+  });
   setOpenExternalEl.checked = state.settings.openExternalInBrowser;
   setShortcutHintsEl.checked = state.settings.showShortcutHints;
   setConfirmRemoveEl.checked = state.settings.confirmBeforeRemove;
@@ -541,6 +597,8 @@ function renderSettingsModal() {
     settingsServiceListEl.innerHTML = `<p class="muted">No services added yet.</p>`;
   } else {
     for (const svc of state.services) {
+      const unread = state.unreadCounts[svc.id] || 0;
+      const isSleeping = state.sleepingIds.includes(svc.id);
       const row = document.createElement("div");
       row.className = "settings-svc-row";
       row.innerHTML = `
@@ -550,10 +608,14 @@ function renderSettingsModal() {
           </div>
           <div style="min-width:0">
             <div class="catalog-name">${svc.emojiTag ? `${svc.emojiTag} ` : ""}${svc.name}</div>
-            <div class="settings-svc-url">${svc.url}</div>
+            <div class="settings-svc-url">${isSleeping ? "🌙 Sleeping · " : ""}${svc.url}</div>
           </div>
         </div>
-        <button class="ghost-btn">Customize</button>
+        <div class="svc-row-badges">
+          ${svc.group ? `<span class="group-pill-inline">${svc.group}</span>` : ""}
+          ${unread > 0 ? `<span class="unread-pill-inline">${unread} unread</span>` : ""}
+          <button class="ghost-btn">Customize</button>
+        </div>
       `;
       row.querySelector("button")!.addEventListener("click", () => {
         void openServiceSettingsModal(svc.id);
@@ -853,6 +915,8 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       muted: svcEditMutedEl.checked,
       muteDuringQuietHours: svcEditQuietEl.checked,
       autoSleepMinutes: Number(svcEditSleepEl.value) || 0,
+      group: svcEditGroupEl.value.trim() || null,
+      dividerAfter: svcEditDividerEl.checked,
     },
   });
   await closeAllOverlays();
@@ -945,6 +1009,111 @@ setCustomTitlebarEl.addEventListener("change", () => {
 });
 setMiniModeEl.addEventListener("change", () => {
   void saveSettingsPatch({ miniMode: setMiniModeEl.checked });
+});
+setActiveGlowEl.addEventListener("change", () => {
+  void saveSettingsPatch({ showActiveGlow: setActiveGlowEl.checked });
+});
+setHorizLabelsEl.addEventListener("change", () => {
+  void saveSettingsPatch({ showHorizontalLabels: setHorizLabelsEl.checked });
+});
+setTitlebarPillEl.addEventListener("change", () => {
+  void saveSettingsPatch({ showTitlebarPill: setTitlebarPillEl.checked });
+});
+
+setTileShapeEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tileShape = btn.dataset.shape as TileShape | undefined;
+    if (tileShape) void saveSettingsPatch({ tileShape });
+  });
+});
+setTrayStyleEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const trayIconStyle = btn.dataset.tray as TrayIconStyle | undefined;
+    if (trayIconStyle) void saveSettingsPatch({ trayIconStyle });
+  });
+});
+setGlassBlurEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const glassBlur = btn.dataset.blur as GlassBlur | undefined;
+    if (glassBlur) void saveSettingsPatch({ glassBlur });
+  });
+});
+
+setIconGapEl.addEventListener("input", () => {
+  const val = Number(setIconGapEl.value);
+  iconGapValEl.textContent = `${val}px`;
+  document.documentElement.style.setProperty("--icon-gap", `${val}px`);
+});
+setIconGapEl.addEventListener("change", () => {
+  void saveSettingsPatch({ iconGap: Number(setIconGapEl.value) });
+});
+
+// Backup & Restore Settings
+document.getElementById("btn-export-backup")!.addEventListener("click", async () => {
+  const json = await invoke<string>("export_config_json");
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const date = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `trelli-backup-${date}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+document.getElementById("btn-import-backup")!.addEventListener("click", () => {
+  importBackupFileEl.value = "";
+  importBackupFileEl.click();
+});
+
+importBackupFileEl.addEventListener("change", async () => {
+  const file = importBackupFileEl.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    state = await invoke<AppStateSnapshot>("import_config_json", { json: text });
+    renderSidebar();
+    renderSettingsModal();
+    alert("Backup restored successfully!");
+  } catch (err) {
+    alert(`Restore failed: ${String(err)}`);
+  }
+});
+
+// About & Live GitHub Update Checker
+let latestReleaseUrl = "https://github.com/theblaydrunner/trelli/releases/latest";
+
+document.getElementById("btn-check-updates")!.addEventListener("click", async () => {
+  updateStatusEl.textContent = "Checking GitHub Releases…";
+  btnOpenReleasesEl.classList.add("hidden");
+  try {
+    const res = await fetch("https://api.github.com/repos/theblaydrunner/trelli/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as { tag_name?: string; html_url?: string };
+    const latestTag = (data.tag_name ?? "").replace(/^v/i, "");
+    latestReleaseUrl = data.html_url || latestReleaseUrl;
+
+    if (latestTag && latestTag !== state.version) {
+      updateStatusEl.textContent = `New update available: v${latestTag} (you have v${state.version}).`;
+      btnOpenReleasesEl.classList.remove("hidden");
+    } else {
+      updateStatusEl.textContent = `You're up to date (v${state.version}).`;
+    }
+  } catch (err) {
+    updateStatusEl.textContent = `Could not check for updates: ${String(err)}`;
+  }
+});
+
+btnOpenReleasesEl.addEventListener("click", () => {
+  void invoke("open_external_url", { url: latestReleaseUrl });
+});
+document.getElementById("btn-open-github")!.addEventListener("click", () => {
+  void invoke("open_external_url", { url: "https://github.com/theblaydrunner/trelli" });
+});
+document.getElementById("btn-open-issues")!.addEventListener("click", () => {
+  void invoke("open_external_url", { url: "https://github.com/theblaydrunner/trelli/issues" });
 });
 setOpenExternalEl.addEventListener("change", () => {
   void saveSettingsPatch({ openExternalInBrowser: setOpenExternalEl.checked });
