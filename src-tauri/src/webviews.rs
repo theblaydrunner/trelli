@@ -1,19 +1,19 @@
-use crate::config::{profile_dir, ServiceInstance};
+use crate::config::{profile_dir, ServiceInstance, HORIZONTAL_BAR_HEIGHT};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 use url::Url;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct LayoutMetrics {
     pub sidebar_width: f64,
     pub titlebar_height: f64,
+    pub layout_mode: String,
 }
 
 pub fn service_label(service_id: &str) -> String {
     format!("svc-{service_id}")
 }
 
-/// Extract a rough registrable domain (e.g. `web.whatsapp.com` -> `whatsapp.com`).
 fn base_domain(host: &str) -> String {
     let lower = host.to_ascii_lowercase();
     let parts: Vec<&str> = lower.split('.').collect();
@@ -24,15 +24,12 @@ fn base_domain(host: &str) -> String {
     }
 }
 
-/// Common OAuth / SSO / service-companion domains that should stay inside the webview
-/// rather than kicking the user out to the external browser during login.
 fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
     let lower = host.to_ascii_lowercase();
     if lower == service_base_domain || lower.ends_with(&format!(".{service_base_domain}")) {
         return true;
     }
 
-    // Companion domain pairs (Meta / Google / Microsoft / Seller ecosystems)
     if (service_base_domain == "messenger.com"
         && (lower.ends_with("facebook.com") || lower.ends_with("meta.com")))
         || (service_base_domain == "whatsapp.com" && lower.ends_with("whatsapp.net"))
@@ -82,9 +79,39 @@ fn should_keep_in_webview(url: &Url, service_base_domain: &str) -> bool {
     }
 }
 
+pub fn compute_bounds(
+    logical_w: f64,
+    logical_h: f64,
+    layout: &LayoutMetrics,
+) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+    let tb = layout.titlebar_height;
+    let sw = layout.sidebar_width;
+    let hb = HORIZONTAL_BAR_HEIGHT;
+
+    match layout.layout_mode.as_str() {
+        "vertical-right" => (
+            LogicalPosition::new(0.0, tb),
+            LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb).max(1.0)),
+        ),
+        "horizontal-top" => (
+            LogicalPosition::new(0.0, tb + hb),
+            LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb).max(1.0)),
+        ),
+        "horizontal-bottom" => (
+            LogicalPosition::new(0.0, tb),
+            LogicalSize::new(logical_w.max(1.0), (logical_h - tb - hb).max(1.0)),
+        ),
+        // Default: vertical-left
+        _ => (
+            LogicalPosition::new(sw, tb),
+            LogicalSize::new((logical_w - sw).max(1.0), (logical_h - tb).max(1.0)),
+        ),
+    }
+}
+
 pub fn content_bounds(
     app: &AppHandle,
-    layout: LayoutMetrics,
+    layout: &LayoutMetrics,
 ) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
     let window = app
         .get_window("main")
@@ -98,13 +125,7 @@ pub fn content_bounds(
 
     let logical_w = (physical_size.width as f64) / scale;
     let logical_h = (physical_size.height as f64) / scale;
-
-    let pos = LogicalPosition::new(layout.sidebar_width, layout.titlebar_height);
-    let size = LogicalSize::new(
-        (logical_w - layout.sidebar_width).max(1.0),
-        (logical_h - layout.titlebar_height).max(1.0),
-    );
-    Ok((pos, size))
+    Ok(compute_bounds(logical_w, logical_h, layout))
 }
 
 #[cfg(windows)]
@@ -112,7 +133,8 @@ fn attach_shortcut_hook(webview: &tauri::Webview, app: AppHandle) {
     use webview2_com::AcceleratorKeyPressedEventHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, VK_CONTROL, VK_MENU, VK_OEM_COMMA, VK_SHIFT,
+        GetKeyState, VK_ADD, VK_CONTROL, VK_MENU, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS,
+        VK_SHIFT, VK_SUBTRACT,
     };
 
     let _ = webview.with_webview(move |platform_wv| unsafe {
@@ -142,9 +164,16 @@ fn attach_shortcut_hook(webview: &tauri::Webview, app: AppHandle) {
 
             let shortcut: Option<String> = match vk {
                 0x31..=0x39 => Some(format!("switch:{}", vk - 0x31)),
-                0x52 => Some("reload".to_string()),          // Ctrl+R
-                0x4E => Some("add".to_string()),             // Ctrl+N
-                v if v == VK_OEM_COMMA.0 as u32 => Some("settings".to_string()), // Ctrl+,
+                0x30 => Some("zoom:reset".to_string()), // Ctrl+0
+                0x52 => Some("reload".to_string()),     // Ctrl+R
+                0x4E => Some("add".to_string()),        // Ctrl+N
+                v if v == VK_OEM_COMMA.0 as u32 => Some("settings".to_string()),
+                v if v == VK_OEM_PLUS.0 as u32 || v == VK_ADD.0 as u32 => {
+                    Some("zoom:in".to_string())
+                }
+                v if v == VK_OEM_MINUS.0 as u32 || v == VK_SUBTRACT.0 as u32 => {
+                    Some("zoom:out".to_string())
+                }
                 _ => None,
             };
 
@@ -165,7 +194,7 @@ fn attach_shortcut_hook(_webview: &tauri::Webview, _app: AppHandle) {}
 pub fn ensure_service_webview(
     app: &AppHandle,
     service: &ServiceInstance,
-    layout: LayoutMetrics,
+    layout: &LayoutMetrics,
     open_external_in_browser: bool,
     visible: bool,
 ) -> Result<(), String> {
@@ -175,6 +204,7 @@ pub fn ensure_service_webview(
     if let Some(existing) = app.get_webview(&label) {
         let _ = existing.set_position(pos);
         let _ = existing.set_size(size);
+        let _ = existing.set_zoom(service.zoom_factor.clamp(0.5, 2.0));
         if visible {
             let _ = existing.show();
             let _ = existing.set_focus();
@@ -231,6 +261,7 @@ pub fn ensure_service_webview(
         .add_child(builder, pos, size)
         .map_err(|e| format!("Failed to create child webview for '{}': {e}", service.name))?;
 
+    let _ = webview.set_zoom(service.zoom_factor.clamp(0.5, 2.0));
     attach_shortcut_hook(&webview, app.clone());
 
     if visible {
@@ -248,7 +279,7 @@ pub fn sync_visibility(
     services: &[ServiceInstance],
     active_service_id: Option<&str>,
     overlay_open: bool,
-    layout: LayoutMetrics,
+    layout: &LayoutMetrics,
     open_external_in_browser: bool,
 ) {
     let bounds = content_bounds(app, layout).ok();
@@ -274,7 +305,7 @@ pub fn sync_visibility(
     }
 }
 
-pub fn resize_all(app: &AppHandle, services: &[ServiceInstance], layout: LayoutMetrics) {
+pub fn resize_all(app: &AppHandle, services: &[ServiceInstance], layout: &LayoutMetrics) {
     let Ok((pos, size)) = content_bounds(app, layout) else {
         return;
     };
@@ -285,6 +316,14 @@ pub fn resize_all(app: &AppHandle, services: &[ServiceInstance], layout: LayoutM
             let _ = wv.set_size(size);
         }
     }
+}
+
+pub fn set_service_zoom_webview(app: &AppHandle, service_id: &str, zoom: f64) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        wv.set_zoom(zoom.clamp(0.5, 2.0))
+            .map_err(|e| format!("Failed to set zoom: {e}"))?;
+    }
+    Ok(())
 }
 
 pub fn close_service_webview(app: &AppHandle, service_id: &str) {
@@ -323,5 +362,28 @@ mod tests {
 
         let external = Url::parse("https://news.ycombinator.com/item?id=1").unwrap();
         assert!(!should_keep_in_webview(&external, "whatsapp.com"));
+    }
+
+    #[test]
+    fn computes_all_four_layout_bounds() {
+        let mut m = LayoutMetrics {
+            sidebar_width: 64.0,
+            titlebar_height: 36.0,
+            layout_mode: "vertical-left".into(),
+        };
+        let (p, s) = compute_bounds(1200.0, 800.0, &m);
+        assert_eq!((p.x, p.y, s.width, s.height), (64.0, 36.0, 1136.0, 764.0));
+
+        m.layout_mode = "vertical-right".into();
+        let (p, s) = compute_bounds(1200.0, 800.0, &m);
+        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1136.0, 764.0));
+
+        m.layout_mode = "horizontal-top".into();
+        let (p, s) = compute_bounds(1200.0, 800.0, &m);
+        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 88.0, 1200.0, 712.0));
+
+        m.layout_mode = "horizontal-bottom".into();
+        let (p, s) = compute_bounds(1200.0, 800.0, &m);
+        assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 712.0));
     }
 }

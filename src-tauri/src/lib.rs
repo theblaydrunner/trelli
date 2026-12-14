@@ -34,6 +34,7 @@ impl AppStateInner {
         LayoutMetrics {
             sidebar_width: self.config.settings.sidebar_width,
             titlebar_height: self.config.titlebar_height(),
+            layout_mode: self.config.settings.layout_mode.clone(),
         }
     }
 
@@ -69,6 +70,7 @@ struct UpdateServicePayload {
     name: String,
     icon_color: String,
     emoji_tag: Option<String>,
+    zoom_factor: Option<f64>,
 }
 
 #[tauri::command]
@@ -101,6 +103,7 @@ async fn add_service(
         icon_color: payload.icon_color,
         icon_label: payload.icon_label,
         emoji_tag: payload.emoji_tag.filter(|s| !s.trim().is_empty()),
+        zoom_factor: 1.0,
     };
 
     let (services, active_id, layout, open_ext, snapshot) = {
@@ -118,8 +121,8 @@ async fn add_service(
         )
     };
 
-    webviews::ensure_service_webview(&app, &service, layout, open_ext, true)?;
-    webviews::sync_visibility(&app, &services, active_id.as_deref(), false, layout, open_ext);
+    webviews::ensure_service_webview(&app, &service, &layout, open_ext, true)?;
+    webviews::sync_visibility(&app, &services, active_id.as_deref(), false, &layout, open_ext);
 
     Ok(snapshot)
 }
@@ -153,7 +156,7 @@ async fn switch_service(
         &services,
         active_id.as_deref(),
         overlay_open,
-        layout,
+        &layout,
         open_ext,
     );
 
@@ -161,7 +164,7 @@ async fn switch_service(
 }
 
 #[tauri::command]
-fn update_service(
+async fn update_service(
     app: AppHandle,
     state: State<'_, AppState>,
     payload: UpdateServicePayload,
@@ -171,18 +174,55 @@ fn update_service(
         return Err("Name cannot be empty".into());
     }
 
-    let mut inner = state.0.lock().expect("state lock poisoned");
-    let svc = inner
-        .config
-        .services
-        .iter_mut()
-        .find(|s| s.id == payload.id)
-        .ok_or_else(|| "Service not found".to_string())?;
-    svc.name = trimmed.to_string();
-    svc.icon_color = payload.icon_color;
-    svc.emoji_tag = payload.emoji_tag.filter(|s| !s.trim().is_empty());
-    save_config(&app, &inner.config)?;
-    Ok(inner.snapshot(&app))
+    let (zoom_to_apply, snapshot) = {
+        let mut inner = state.0.lock().expect("state lock poisoned");
+        let svc = inner
+            .config
+            .services
+            .iter_mut()
+            .find(|s| s.id == payload.id)
+            .ok_or_else(|| "Service not found".to_string())?;
+        svc.name = trimmed.to_string();
+        svc.icon_color = payload.icon_color;
+        svc.emoji_tag = payload.emoji_tag.filter(|s| !s.trim().is_empty());
+        if let Some(z) = payload.zoom_factor {
+            svc.zoom_factor = z.clamp(0.5, 2.0);
+        }
+        let z = svc.zoom_factor;
+        save_config(&app, &inner.config)?;
+        (z, inner.snapshot(&app))
+    };
+
+    let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn set_service_zoom(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+    zoom_factor: f64,
+) -> Result<AppStateSnapshot, String> {
+    let clamped = (zoom_factor.clamp(0.5, 2.0) * 100.0).round() / 100.0;
+    let (target_id, snapshot) = {
+        let mut inner = state.0.lock().expect("state lock poisoned");
+        let target = id
+            .or_else(|| inner.config.active_service_id.clone())
+            .ok_or_else(|| "No active service".to_string())?;
+        let svc = inner
+            .config
+            .services
+            .iter_mut()
+            .find(|s| s.id == target)
+            .ok_or_else(|| "Service not found".to_string())?;
+        svc.zoom_factor = clamped;
+        save_config(&app, &inner.config)?;
+        (target, inner.snapshot(&app))
+    };
+
+    webviews::set_service_zoom_webview(&app, &target_id, clamped)?;
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -199,7 +239,6 @@ fn reorder_services(
             reordered.push(svc.clone());
         }
     }
-    // Preserve any service not in ordered_ids just in case.
     for svc in &inner.config.services {
         if !reordered.iter().any(|r| r.id == svc.id) {
             reordered.push(svc.clone());
@@ -245,7 +284,7 @@ async fn remove_service(
         &services,
         active_id.as_deref(),
         overlay_open,
-        layout,
+        &layout,
         open_ext,
     );
 
@@ -292,7 +331,7 @@ async fn update_settings(
     if let Some(win) = app.get_window("main") {
         let _ = win.set_decorations(!custom_titlebar);
     }
-    webviews::resize_all(&app, &services, layout);
+    webviews::resize_all(&app, &services, &layout);
 
     Ok(snapshot)
 }
@@ -314,7 +353,7 @@ async fn set_overlay_open(
         )
     };
 
-    webviews::sync_visibility(&app, &services, active_id.as_deref(), open, layout, open_ext);
+    webviews::sync_visibility(&app, &services, active_id.as_deref(), open, &layout, open_ext);
     Ok(())
 }
 
@@ -353,6 +392,7 @@ pub fn run() {
             let layout = LayoutMetrics {
                 sidebar_width: config.settings.sidebar_width,
                 titlebar_height: config.titlebar_height(),
+                layout_mode: config.settings.layout_mode.clone(),
             };
 
             app.manage(AppState(Mutex::new(AppStateInner {
@@ -371,16 +411,16 @@ pub fn run() {
                             let inner = state.0.lock().expect("state lock poisoned");
                             (inner.config.services.clone(), inner.layout())
                         };
-                        webviews::resize_all(&resize_handle, &svcs, metrics);
+                        webviews::resize_all(&resize_handle, &svcs, &metrics);
                     }
                     _ => {}
                 });
             }
 
-            // Spawn all configured services so they stay active by default.
             for svc in &services {
                 let is_active = active_id.as_deref() == Some(svc.id.as_str());
-                let _ = webviews::ensure_service_webview(&handle, svc, layout, open_ext, is_active);
+                let _ =
+                    webviews::ensure_service_webview(&handle, svc, &layout, open_ext, is_active);
             }
 
             Ok(())
@@ -390,6 +430,7 @@ pub fn run() {
             add_service,
             switch_service,
             update_service,
+            set_service_zoom,
             reorder_services,
             remove_service,
             reload_service,

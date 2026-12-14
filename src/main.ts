@@ -8,7 +8,15 @@ import {
   SERVICE_CATALOG,
   renderServiceGlyph,
 } from "./services";
-import type { AppSettings, AppStateSnapshot, CatalogService, IconPack, ServiceInstance } from "./types";
+import type {
+  AppSettings,
+  AppStateSnapshot,
+  CatalogService,
+  IconPack,
+  LayoutMode,
+  ServiceInstance,
+  ThemeId,
+} from "./types";
 
 let state: AppStateSnapshot = {
   services: [],
@@ -16,18 +24,22 @@ let state: AppStateSnapshot = {
   settings: {
     customTitlebar: true,
     sidebarWidth: 64,
+    layoutMode: "vertical-left",
+    theme: "liquid-glass",
+    customAccent: null,
     iconPack: "glass",
     openExternalInBrowser: true,
     showShortcutHints: true,
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.2.0",
+  version: "0.3.0",
 };
 
 let editingServiceId: string | null = null;
 let editingColor = COLOR_SWATCHES[0];
 let editingEmoji: string | null = null;
+let editingZoom = 1.0;
 let draggedServiceId: string | null = null;
 
 const appWindow = getCurrentWindow();
@@ -55,6 +67,7 @@ const svcEditNameEl = document.getElementById("svc-edit-name") as HTMLInputEleme
 const svcSelectedTagEl = document.getElementById("svc-selected-tag")!;
 const emojiPickerEl = document.getElementById("emoji-picker")!;
 const colorPickerEl = document.getElementById("color-picker")!;
+const svcZoomLabelEl = document.getElementById("svc-zoom-label")!;
 
 const modalSettingsEl = document.getElementById("modal-settings")!;
 const setCustomTitlebarEl = document.getElementById("set-custom-titlebar") as HTMLInputElement;
@@ -62,6 +75,9 @@ const setOpenExternalEl = document.getElementById("set-open-external") as HTMLIn
 const setShortcutHintsEl = document.getElementById("set-shortcut-hints") as HTMLInputElement;
 const setConfirmRemoveEl = document.getElementById("set-confirm-remove") as HTMLInputElement;
 const setSidebarWidthEl = document.getElementById("set-sidebar-width")!;
+const setLayoutModeEl = document.getElementById("set-layout-mode")!;
+const setThemeEl = document.getElementById("set-theme")!;
+const setCustomAccentEl = document.getElementById("set-custom-accent")!;
 const setIconPackEl = document.getElementById("set-icon-pack")!;
 const settingsServiceListEl = document.getElementById("settings-service-list")!;
 const storagePathEl = document.getElementById("storage-path")!;
@@ -94,7 +110,17 @@ async function closeAllOverlays() {
 function applyChromeSettings() {
   shellEl.classList.toggle("native-titlebar", !state.settings.customTitlebar);
   document.documentElement.dataset.iconPack = state.settings.iconPack || "glass";
+  document.documentElement.dataset.layout = state.settings.layoutMode || "vertical-left";
+  document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
   document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
+
+  if (state.settings.customAccent) {
+    document.documentElement.style.setProperty("--accent", state.settings.customAccent);
+    document.documentElement.style.setProperty("--accent-bright", state.settings.customAccent);
+  } else {
+    document.documentElement.style.removeProperty("--accent");
+    document.documentElement.style.removeProperty("--accent-bright");
+  }
 
   const active = state.services.find((s) => s.id === state.activeServiceId);
   if (active) {
@@ -269,6 +295,8 @@ async function openServiceSettingsModal(serviceId: string) {
   editingServiceId = svc.id;
   editingColor = svc.iconColor;
   editingEmoji = svc.emojiTag ?? null;
+  editingZoom = svc.zoomFactor || 1.0;
+  svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
 
   svcModalTitleEl.textContent = svc.name;
   let host = svc.url;
@@ -360,6 +388,34 @@ function renderSettingsModal() {
   setIconPackEl.querySelectorAll("button").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.pack === (state.settings.iconPack || "glass"));
   });
+
+  setLayoutModeEl.querySelectorAll("button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.layout === (state.settings.layoutMode || "vertical-left"));
+  });
+
+  setThemeEl.querySelectorAll("button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.theme === (state.settings.theme || "liquid-glass"));
+  });
+
+  setCustomAccentEl.innerHTML = "";
+  const resetAccent = document.createElement("button");
+  resetAccent.type = "button";
+  resetAccent.className = "ghost-btn";
+  resetAccent.textContent = "Default";
+  if (!state.settings.customAccent) resetAccent.style.borderColor = "var(--accent)";
+  resetAccent.addEventListener("click", () => void saveSettingsPatch({ customAccent: null }));
+  setCustomAccentEl.appendChild(resetAccent);
+
+  for (const hex of COLOR_SWATCHES) {
+    const sw = document.createElement("button");
+    sw.type = "button";
+    sw.className =
+      "swatch-btn" +
+      (state.settings.customAccent?.toLowerCase() === hex.toLowerCase() ? " selected" : "");
+    sw.style.background = hex;
+    sw.addEventListener("click", () => void saveSettingsPatch({ customAccent: hex }));
+    setCustomAccentEl.appendChild(sw);
+  }
 
   storagePathEl.textContent = state.dataDir || "%LOCALAPPDATA%\\app.trelli.desktop";
   aboutVersionEl.textContent = `v${state.version}`;
@@ -653,6 +709,7 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       name,
       iconColor: editingColor,
       emojiTag: editingEmoji,
+      zoomFactor: editingZoom,
     },
   });
   await closeAllOverlays();
@@ -669,6 +726,19 @@ document.getElementById("svc-btn-reload")!.addEventListener("click", async () =>
 document.getElementById("svc-btn-remove")!.addEventListener("click", async () => {
   if (!editingServiceId) return;
   await removeServiceById(editingServiceId);
+});
+
+document.getElementById("svc-zoom-out")!.addEventListener("click", () => {
+  editingZoom = Math.max(0.5, Math.round((editingZoom - 0.1) * 100) / 100);
+  svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
+});
+document.getElementById("svc-zoom-in")!.addEventListener("click", () => {
+  editingZoom = Math.min(2.0, Math.round((editingZoom + 0.1) * 100) / 100);
+  svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
+});
+document.getElementById("svc-zoom-reset")!.addEventListener("click", () => {
+  editingZoom = 1.0;
+  svcZoomLabelEl.textContent = "100%";
 });
 
 // App settings controls
@@ -708,6 +778,20 @@ setIconPackEl.querySelectorAll("button").forEach((btn) => {
   });
 });
 
+setLayoutModeEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const layoutMode = btn.dataset.layout as LayoutMode | undefined;
+    if (layoutMode) void saveSettingsPatch({ layoutMode });
+  });
+});
+
+setThemeEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const theme = btn.dataset.theme as ThemeId | undefined;
+    if (theme) void saveSettingsPatch({ theme });
+  });
+});
+
 document.getElementById("btn-open-data-dir")!.addEventListener("click", () => {
   void invoke("open_data_folder");
 });
@@ -733,6 +817,17 @@ window.addEventListener("click", (e) => {
   }
 });
 
+async function adjustActiveZoom(delta: number | "reset") {
+  const active = state.services.find((s) => s.id === state.activeServiceId);
+  if (!active) return;
+  const current = active.zoomFactor || 1.0;
+  const next = delta === "reset" ? 1.0 : Math.min(2.0, Math.max(0.5, current + delta));
+  state = await invoke<AppStateSnapshot>("set_service_zoom", {
+    id: active.id,
+    zoomFactor: next,
+  });
+}
+
 function handleShortcutAction(action: string) {
   if (action.startsWith("switch:")) {
     const idx = Number(action.slice(7));
@@ -743,6 +838,12 @@ function handleShortcutAction(action: string) {
     void openAddModal();
   } else if (action === "settings") {
     void openSettingsModal();
+  } else if (action === "zoom:in") {
+    void adjustActiveZoom(0.1);
+  } else if (action === "zoom:out") {
+    void adjustActiveZoom(-0.1);
+  } else if (action === "zoom:reset") {
+    void adjustActiveZoom("reset");
   }
 }
 

@@ -5,6 +5,7 @@ use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_SIDEBAR_WIDTH: f64 = 64.0;
 pub const CUSTOM_TITLEBAR_HEIGHT: f64 = 36.0;
+pub const HORIZONTAL_BAR_HEIGHT: f64 = 52.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +18,12 @@ pub struct ServiceInstance {
     pub icon_label: String,
     #[serde(default)]
     pub emoji_tag: Option<String>,
+    #[serde(default = "default_zoom")]
+    pub zoom_factor: f64,
+}
+
+fn default_zoom() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +33,12 @@ pub struct AppSettings {
     pub custom_titlebar: bool,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f64,
+    #[serde(default = "default_layout_mode")]
+    pub layout_mode: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default)]
+    pub custom_accent: Option<String>,
     #[serde(default = "default_icon_pack")]
     pub icon_pack: String,
     #[serde(default = "default_true")]
@@ -44,6 +57,14 @@ fn default_sidebar_width() -> f64 {
     DEFAULT_SIDEBAR_WIDTH
 }
 
+fn default_layout_mode() -> String {
+    "vertical-left".to_string()
+}
+
+fn default_theme() -> String {
+    "liquid-glass".to_string()
+}
+
 fn default_icon_pack() -> String {
     "glass".to_string()
 }
@@ -53,6 +74,9 @@ impl Default for AppSettings {
         Self {
             custom_titlebar: true,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            layout_mode: default_layout_mode(),
+            theme: default_theme(),
+            custom_accent: None,
             icon_pack: default_icon_pack(),
             open_external_in_browser: true,
             show_shortcut_hints: true,
@@ -138,6 +162,9 @@ mod tests {
         let parsed: AppConfig = serde_json::from_str(legacy).expect("should parse v0.1 config");
         assert_eq!(parsed.services.len(), 1);
         assert_eq!(parsed.services[0].emoji_tag, None);
+        assert_eq!(parsed.services[0].zoom_factor, 1.0);
+        assert_eq!(parsed.settings.layout_mode, "vertical-left");
+        assert_eq!(parsed.settings.theme, "liquid-glass");
         assert!(parsed.settings.custom_titlebar);
         assert_eq!(parsed.titlebar_height(), CUSTOM_TITLEBAR_HEIGHT);
     }

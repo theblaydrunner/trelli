@@ -6,13 +6,31 @@ export interface ServiceInstance {
   iconColor: string;
   iconLabel: string;
   emojiTag?: string | null;
+  zoomFactor: number;
 }
 
 export type IconPack = "glass" | "oled-neon" | "vivid" | "mono";
+export type LayoutMode =
+  | "vertical-left"
+  | "vertical-right"
+  | "horizontal-top"
+  | "horizontal-bottom";
+export type ThemeId =
+  | "liquid-glass"
+  | "apple-light"
+  | "oled"
+  | "ocean"
+  | "forest"
+  | "lavender"
+  | "sakura"
+  | "paper";
 
 export interface AppSettings {
   customTitlebar: boolean;
   sidebarWidth: number;
+  layoutMode: LayoutMode;
+  theme: ThemeId;
+  customAccent?: string | null;
   iconPack: IconPack;
   openExternalInBrowser: boolean;
   showShortcutHints: boolean;

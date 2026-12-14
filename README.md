@@ -18,43 +18,43 @@
 
 ---
 
-## Benchmarks (`v0.2.0`)
+## Benchmarks (`v0.3.0`)
 
-| Metric | Trelli `v0.2.0` |
+| Metric | Trelli `v0.3.0` |
 | :--- | :--- |
-| **Windows Installer (NSIS `.exe`)** | **~1.23 MiB** |
-| **Standalone Portable Binary (`trelli.exe`)** | **~3.28 MiB** |
-| **Frontend Shell Bundle (gzipped)** | **~18 kB** |
+| **Windows Installer (NSIS `.exe`)** | **1.24 MiB** |
+| **Standalone Portable Binary (`trelli.exe`)** | **3.31 MiB** |
+| **Frontend Shell Bundle (gzipped)** | **22.3 kB** |
 | **Rust Shell Process (Private RAM)** | **~5.5 MiB** *(~29 MiB Working Set)* |
 
 ---
 
-## Features (`v0.2.0`)
-- **Sleek Liquid Glass UI:** Translucent obsidian-glass frosted rail, subtle specular hairlines, spotlight-style modals, and an optional **Integrated Glass Titlebar** (toggleable live to Native Windows Titlebar in Settings).
-- **4 Built-In Icon Packs:** Switch live across all 30+ services between **Glass Prism**, **OLED Neon**, **Solid Vivid**, and **Minimal Mono**.
-- **31-Service Categorized Catalog + Custom Web Apps:** Personal (*WhatsApp, Telegram, Instagram, Messenger, TikTok, WeChat, Discord, X, Google Messages*), Work (*Gmail, Outlook, Slack, Teams, Google Chat, LinkedIn, Proton, iCloud*), AI (*ChatGPT, Claude, Gemini, Perplexity, Copilot, DeepSeek, Grok*), and Selling (*WhatsApp Business, Meta Business, Shopee, TikTok Shop, Lazada, Temu, Carousell*).
-- **Multi-Account Identity:** Add the same app multiple times — each instance gets an isolated `%LOCALAPPDATA%` profile, custom name, **Emoji Tile Tag**, and custom accent color.
-- **Native Desktop Feel:** Drag-and-drop sidebar reordering, context-aware right-click menus (zero browser "Reload/Inspect" clutter), single-instance lock, and Win32/WebView2 `Ctrl+1..9` / `Ctrl+R` / `Ctrl+N` / `Ctrl+,` shortcuts that work even while typing inside a chat.
-- **Robust Settings Menu:** Tune titlebar style, sidebar width, icon pack, external link routing, shortcut hints, and open your local data directory in one click.
+## Features (`v0.3.0`)
+- **Moddable Layout Engine:** Switch live between **Left Rail**, **Right Rail**, **Top Bar**, and **Bottom Dock** — all child WebView2 instances reposition immediately without reload.
+- **8 Crafted Themes + Custom Accents:** *Liquid Glass*, *Apple Light*, *OLED Black*, *Ocean*, *Forest*, *Lavender*, *Sakura*, and *Paper*, plus custom accent color override and an optional **Integrated Glass vs. Native Windows Titlebar**.
+- **4 Live Icon Packs:** Switch across all 31 built-in services between **Glass Prism**, **Neon Glow** (transparent adaptive glow), **Solid Vivid**, and **Minimal Mono**.
+- **31-Service Categorized Catalog + Custom Web Apps:** Personal, Work & Business, AI Assistants, Selling / Business, and any custom URL — with `"Add another · you have N"` multi-account support.
+- **Multi-Account Identity & Per-Service Zoom:** Isolated `%LOCALAPPDATA%` profile per service, custom display name, 24 emoji account tags, accent tints, and persisted per-service zoom (`Ctrl + +` / `-` / `0`).
+- **Native Desktop Polish:** Drag-and-drop reordering, context-aware right-click menus, single-instance lock, external browser link routing, and native Win32/WebView2 shortcuts (`Ctrl+1..9`, `Ctrl+R`, `Ctrl+N`, `Ctrl+,`).
 
 ---
 
 ## Install
 
 Download from [**GitHub Releases**](https://github.com/theblaydrunner/trelli/releases):
-- **Windows Installer (Recommended):** `Trelli_0.2.0_x64-setup.exe` (~1.23 MiB) — installs cleanly to `%LOCALAPPDATA%\Trelli\` with Start Menu & Desktop shortcuts.
-- **Portable `.zip`:** `Trelli_0.2.0_x64-portable.zip` — contains only `trelli.exe` and `README.md`. Extract and run anywhere.
+- **Windows Installer (Recommended):** `Trelli_0.3.0_x64-setup.exe` (~1.24 MiB) — installs cleanly to `%LOCALAPPDATA%\Trelli\` with Start Menu & Desktop shortcuts.
+- **Portable `.zip`:** `Trelli_0.3.0_x64-portable.zip` — contains only `trelli.exe` and `README.md`. Extract and run anywhere.
 
 ---
 
 ## Roadmap
 
 - **`v0.1.0`** — Core Rust/Tauri v2 multi-webview MVP, isolated profiles, single-instance lock, NSIS installer.
-- **`v0.2.0`** *(Current)* — Liquid Glass UI, custom frosted glass logo, 4 Icon Packs (**Glass Prism, OLED Neon, Solid Vivid, Minimal Mono**), 31-service catalog, per-service emoji tags & color tints, 5-tab Settings menu, optional glass/native titlebar, drag-and-drop reordering, native Win32 shortcuts, context-aware right-click menus.
-- **`v0.3.0`** — Moddable layout engine (Vertical Left/Right, Horizontal Top Tabs, Auto-Hide) & full Theme Engine (Liquid Glass Light/Dark, OLED, Ocean, Forest, Lavender, Sakura, Paper) + per-service zoom.
-- **`v0.4.0`** — System tray, minimize-to-tray, live unread count badges, tray/taskbar red dot, per-service mute & Quiet Hours schedule.
-- **`v0.5.0`** — RAM-saving manual & idle auto-sleep timers, `Ctrl+K` Quick Switcher, multi-app Argus RAM benchmarks.
-- **`v0.6.0`** — Launch with Windows, start minimized to tray, global summon hotkey, config export/import.
+- **`v0.2.0`** — Liquid Glass UI, custom glass logo, 4 Icon Packs, 31-service catalog, emoji tags, Settings menu, context menus, native Win32 shortcuts.
+- **`v0.3.0`** *(Current)* — Moddable Layout Engine (Left/Right/Top/Bottom), 8 Themes + custom accents, transparent Neon Glow icons, per-service zoom (`Ctrl +`/`-`/`0`).
+- **`v0.4.0`** — General-first Settings, continuous Icon Size & Sidebar Width sliders, Per-Site Dark Mode (Native + Force-Dark CSS), and Built-In Native Ad & Tracker Blocker (uBlock / EasyList filters).
+- **`v0.5.0`** — System tray, minimize-to-tray, live unread count badges, tray/taskbar red dot, per-service mute & Quiet Hours schedule.
+- **`v0.6.0`** — RAM-saving manual & idle auto-sleep timers, `Ctrl+K` Quick Switcher, Launch with Windows, Start minimized to tray, global summon hotkey.
 - **`v1.0.0`** — Public release, automated GitHub Actions release pipeline, full screenshots & showcase.
 
 ---

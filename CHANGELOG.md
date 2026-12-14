@@ -2,20 +2,25 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
-## [0.2.0] - 2026-12-14
+## [0.3.0] - 2026-12-14
 ### Added
-- **Liquid Glass UI Redesign:** Frosted translucent obsidian-glass sidebar rail, spotlight-style modals, subtle specular borders, and a custom interlocking liquid-glass **Trelli** app logo (`assets/trelli-logo.png`).
-- **4 Built-In Icon Packs:** Switch live across all 31 services between **Glass Prism**, **OLED Neon**, **Solid Vivid**, and **Minimal Mono** (with crisp custom vector glyphs for every built-in service).
-- **31-Service Categorized Catalog:** Personal, Work & Business, AI Assistants, Selling / Business, and Custom Website, displaying `"Add another · you have N"` for already-added services.
-- **Per-Service Identity Customizer:** Customize display name, 24 emoji account tags (rendered on tile corners), and 11 accent color tints.
-- **Robust 5-Tab Settings Menu (`Ctrl+,`):** Live toggle between **Integrated Glass Titlebar** and **Native Windows Titlebar**, rail width presets (*Compact / Default / Wide*), Icon Pack picker, external link policy, shortcut hints, and one-click *Open in File Explorer* for local data.
-- **Drag-and-Drop Sidebar Reordering** persisted automatically.
-- **Context-Aware Right-Click Menus:** Suppresses WebView2's default browser context menu on Trelli chrome and provides tailored right-click actions for service tiles, sidebar/stage, and titlebar.
-- **Native Win32/WebView2 Accelerator Hook:** `Ctrl+1..9`, `Ctrl+R`, `Ctrl+N`, and `Ctrl+,` work reliably even when a child service webview has keyboard focus.
+- **Moddable Layout Engine:** Switch live between **Left Rail**, **Right Rail**, **Top Bar**, and **Bottom Dock** (repositioning all child WebView2 instances instantaneously).
+- **8 Crafted Themes + Custom Accent Override:** *Liquid Glass*, *Apple Light*, *OLED Black*, *Ocean*, *Forest*, *Lavender*, *Sakura*, and *Paper*, plus custom accent color swatches with one-click reset.
+- **Per-Service Zoom (`Ctrl + +` / `-` / `0`):** Native Win32/WebView2 zoom shortcuts and per-service zoom controls persisted across restarts.
+- **Unified Appearance Tab & Transparent Neon Glow Icons:** Merged window chrome controls into *Appearance*, updated **Neon Glow** icons to use transparent tinted fills so they adapt cleanly on both dark and light themes, and added custom thin translucent scrollbars.
 
 ### Fixed
-- **Windows WebView2 STA Deadlock:** Converted webview-creating/mutating Tauri commands to `async fn` so adding or switching services never freezes the UI thread.
+- Scoped theme, layout, and icon pack CSS selectors strictly to `:root[data-*]` so theme preview buttons never collide with theme variables.
+
+## [0.2.0] - 2026-12-14
+### Added
+- **Liquid Glass UI Redesign:** Frosted obsidian-glass rail, spotlight modals, custom interlocking liquid-glass **Trelli** logo (`assets/trelli-logo.png`).
+- **4 Live Icon Packs:** *Glass Prism*, *Neon Glow*, *Solid Vivid*, and *Minimal Mono* with crisp SVG glyphs across all 31 services.
+- **31-Service Categorized Catalog**, per-service emoji tags & accent tints, 5-tab Settings menu, optional glass/native titlebar toggle, drag-and-drop sidebar reordering, context-aware right-click menus, and native Win32 shortcuts.
+
+### Fixed
+- Resolved Windows WebView2 STA deadlock by making webview-mutating Tauri commands `async fn`.
 
 ## [0.1.0] - 2026-12-14
 ### Added
-- Initial Rust + Tauri v2 single-window multi-webview MVP with isolated `%LOCALAPPDATA%` profiles, single-instance lock, external link routing, starter presets, and Windows NSIS installer.
+- Initial Rust + Tauri v2 single-window multi-webview MVP with isolated `%LOCALAPPDATA%` profiles, single-instance lock, external link routing, and Windows NSIS installer.

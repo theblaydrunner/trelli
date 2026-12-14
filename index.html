@@ -159,6 +159,16 @@
               <label>Glass accent tint</label>
               <div id="color-picker" class="swatch-row"></div>
             </div>
+
+            <div class="field">
+              <label>Page zoom <span class="muted">(Ctrl + / - / 0)</span></label>
+              <div class="zoom-row">
+                <button type="button" id="svc-zoom-out" class="ghost-btn">−</button>
+                <span id="svc-zoom-label" class="zoom-value">100%</span>
+                <button type="button" id="svc-zoom-in" class="ghost-btn">+</button>
+                <button type="button" id="svc-zoom-reset" class="ghost-btn">Reset</button>
+              </div>
+            </div>
           </section>
 
           <div class="modal-footer-split">
@@ -185,7 +195,7 @@
 
         <div class="settings-shell">
           <nav class="settings-nav" aria-label="Settings sections">
-            <button class="settings-tab active" data-tab="window">Window &amp; Chrome</button>
+            <button class="settings-tab active" data-tab="appearance">Appearance</button>
             <button class="settings-tab" data-tab="general">General</button>
             <button class="settings-tab" data-tab="services">Services</button>
             <button class="settings-tab" data-tab="storage">Storage &amp; Data</button>
@@ -193,34 +203,81 @@
           </nav>
 
           <div class="settings-content">
-            <div class="settings-pane active" data-pane="window">
-              <h3>Window &amp; Chrome</h3>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Integrated glass titlebar</div>
-                  <div class="setting-desc">Use Trelli's frosted top bar. Disable anytime to restore the native Windows titlebar.</div>
-                </div>
-                <label class="switch">
-                  <input id="set-custom-titlebar" type="checkbox" />
-                  <span class="slider"></span>
-                </label>
-              </div>
+            <!-- Appearance (Layout, Theme, Accent, Icon Pack, Window Chrome) -->
+            <div class="settings-pane active" data-pane="appearance">
+              <h3>Appearance</h3>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Rail width</div>
-                  <div class="setting-desc">Adjust the frosted sidebar rail density.</div>
-                </div>
-                <div class="segmented" id="set-sidebar-width">
-                  <button type="button" data-width="56">Compact</button>
-                  <button type="button" data-width="64">Default</button>
-                  <button type="button" data-width="76">Wide</button>
+              <div class="setting-block">
+                <div class="setting-title">Workspace Layout</div>
+                <div class="setting-desc">Move your service bar anywhere — repositions all webviews instantly.</div>
+                <div class="layout-grid" id="set-layout-mode">
+                  <button type="button" class="layout-card" data-layout="vertical-left">
+                    <span class="layout-mini lm-left"><i></i><b></b></span>
+                    <span>Left Rail</span>
+                  </button>
+                  <button type="button" class="layout-card" data-layout="vertical-right">
+                    <span class="layout-mini lm-right"><b></b><i></i></span>
+                    <span>Right Rail</span>
+                  </button>
+                  <button type="button" class="layout-card" data-layout="horizontal-top">
+                    <span class="layout-mini lm-top"><i></i><b></b></span>
+                    <span>Top Bar</span>
+                  </button>
+                  <button type="button" class="layout-card" data-layout="horizontal-bottom">
+                    <span class="layout-mini lm-bottom"><b></b><i></i></span>
+                    <span>Bottom Dock</span>
+                  </button>
                 </div>
               </div>
 
               <div class="setting-block">
+                <div class="setting-title">Theme</div>
+                <div class="setting-desc">Changes Trelli's glass chrome and surfaces. Your web apps keep their own look.</div>
+                <div class="theme-grid" id="set-theme">
+                  <button type="button" class="theme-card" data-theme="liquid-glass">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#0f172a,#38bdf8)"></span>
+                    <span>Liquid Glass</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="apple-light">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#f8fafc,#007aff)"></span>
+                    <span>Apple Light</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="oled">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#000000,#22d3ee)"></span>
+                    <span>OLED Black</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="ocean">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#07111e,#0ea5e9)"></span>
+                    <span>Ocean</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="forest">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#07140f,#34d399)"></span>
+                    <span>Forest</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="lavender">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#100c1c,#a78bfa)"></span>
+                    <span>Lavender</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="sakura">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#fdf2f6,#ec4899)"></span>
+                    <span>Sakura</span>
+                  </button>
+                  <button type="button" class="theme-card" data-theme="paper">
+                    <span class="theme-dot" style="background:linear-gradient(135deg,#f8f6f2,#ea580c)"></span>
+                    <span>Paper</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="setting-block">
+                <div class="setting-title">Custom Accent Color</div>
+                <div class="setting-desc">Override the active theme's highlight color, or reset to theme default.</div>
+                <div class="accent-row" id="set-custom-accent"></div>
+              </div>
+
+              <div class="setting-block">
                 <div class="setting-title">Icon Pack</div>
-                <div class="setting-desc">Applies live to all 30+ services across the sidebar and catalog.</div>
+                <div class="setting-desc">Applies live to all 31 services across the rail and catalog.</div>
                 <div class="icon-pack-grid" id="set-icon-pack">
                   <button type="button" class="pack-card" data-pack="glass">
                     <span class="pack-preview pack-prev-glass">WA</span>
@@ -229,8 +286,8 @@
                   </button>
                   <button type="button" class="pack-card" data-pack="oled-neon">
                     <span class="pack-preview pack-prev-neon">WA</span>
-                    <span class="pack-name">OLED Neon</span>
-                    <span class="pack-sub">Pitch black + glow</span>
+                    <span class="pack-name">Neon Glow</span>
+                    <span class="pack-sub">Transparent + glow</span>
                   </button>
                   <button type="button" class="pack-card" data-pack="vivid">
                     <span class="pack-preview pack-prev-vivid">WA</span>
@@ -245,8 +302,27 @@
                 </div>
               </div>
 
-              <div class="coming-card">
-                <strong>Coming in v0.3.0:</strong> Moddable layouts (Vertical Right, Horizontal Top Tabs, Auto-Hide) and full Theme Engine (Liquid Glass Light/Dark, OLED, Ocean, Forest, Sakura, Paper).
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Integrated glass titlebar</div>
+                  <div class="setting-desc">Use Trelli's frosted top bar. Disable anytime to restore the native Windows titlebar.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-custom-titlebar" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Vertical rail width</div>
+                  <div class="setting-desc">Adjust the left/right rail density.</div>
+                </div>
+                <div class="segmented" id="set-sidebar-width">
+                  <button type="button" data-width="56">Compact</button>
+                  <button type="button" data-width="64">Default</button>
+                  <button type="button" data-width="76">Wide</button>
+                </div>
               </div>
             </div>
 
@@ -306,6 +382,7 @@
               <h3>Keyboard Shortcuts</h3>
               <div class="shortcut-list">
                 <div class="shortcut-row"><span>Switch to service 1–9</span><kbd>Ctrl + 1..9</kbd></div>
+                <div class="shortcut-row"><span>Zoom in / out / reset</span><kbd>Ctrl + + / - / 0</kbd></div>
                 <div class="shortcut-row"><span>Reload active service</span><kbd>Ctrl + R</kbd></div>
                 <div class="shortcut-row"><span>Add a new service</span><kbd>Ctrl + N</kbd></div>
                 <div class="shortcut-row"><span>Open Settings</span><kbd>Ctrl + ,</kbd></div>
