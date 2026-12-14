@@ -2,6 +2,14 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.0.0] - 2026-12-15
+### Added
+- **Custom Download Directory:** Native WebView2 `DownloadStarting` hook routing all service downloads directly to your chosen folder (*Settings → General*).
+- **Spell Checker Toggle:** Live enable/disable spell checking across all web apps (*Settings → General*).
+- **Custom Link Routing Rules:** Define per-domain rules (e.g. `zoom.us` → `chrome.exe`, `docs.google.com` → In-App) evaluated live at the WebView2 navigation & popup layer.
+- **Custom UI Font Family Picker:** Choose between *Theme Default*, *Windows System*, *Geometric*, *Friendly Rounded*, *Monospace*, and *Editorial Serif* independently of your theme.
+- **GitHub Actions CI & Automated Windows Release Pipeline** (`.github/workflows/release.yml`).
+
 ## [0.9.7] - 2026-12-15
 ### Added
 - **Floating Dynamic Island / Notch Dock Mode:** New 5th layout mode featuring a sleek frosted pill dock with a drag grip so you can position it anywhere along the top edge with zero extra WebView2 RAM overhead.

@@ -451,6 +451,43 @@
 
               <div class="setting-row">
                 <div>
+                  <div class="setting-title">Spell Checker</div>
+                  <div class="setting-desc">Enable built-in spell checking inside text boxes across your web apps.</div>
+                </div>
+                <label class="switch">
+                  <input id="set-spellcheck" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-block">
+                <div class="setting-title">Custom Download Directory</div>
+                <div class="setting-desc">Route all downloaded files to a specific folder (leave empty for Windows Downloads).</div>
+                <div class="form-row-dl">
+                  <input id="set-download-dir" class="text-input" type="text" placeholder="e.g. C:\Users\You\Downloads\Trelli" />
+                  <button type="button" id="btn-save-dl-dir" class="ghost-btn">Save</button>
+                  <button type="button" id="btn-clear-dl-dir" class="ghost-btn">Default</button>
+                </div>
+              </div>
+
+              <div class="setting-block adv-only">
+                <div class="setting-title">Custom Link Routing Rules</div>
+                <div class="setting-desc">Choose which browser or app opens specific domains (e.g. <code>zoom.us</code> → <code>chrome.exe</code>, or <code>docs.google.com</code> → In-App).</div>
+                <div class="rule-form">
+                  <input id="rule-pattern" class="text-input" type="text" placeholder="Domain (e.g. zoom.us)" />
+                  <select id="rule-action" class="select-input">
+                    <option value="default-browser">Default Browser</option>
+                    <option value="custom-app">Custom App / Browser</option>
+                    <option value="in-app">Keep In-App</option>
+                  </select>
+                  <input id="rule-app" class="text-input" type="text" placeholder="App (e.g. firefox.exe)" />
+                  <button type="button" id="btn-add-rule" class="primary-btn">Add</button>
+                </div>
+                <div id="link-rules-list" class="settings-service-list"></div>
+              </div>
+
+              <div class="setting-row">
+                <div>
                   <div class="setting-title">Show keyboard shortcut hints</div>
                   <div class="setting-desc">Include <code>Ctrl+1..9</code> hints in sidebar tooltips.</div>
                 </div>
@@ -552,6 +589,21 @@
                     <span>Sakura</span>
                   </button>
                 </div>
+              </div>
+
+              <div class="setting-row adv-only">
+                <div>
+                  <div class="setting-title">UI Font Family</div>
+                  <div class="setting-desc">Override Trelli's interface font independently of your theme.</div>
+                </div>
+                <select id="set-ui-font" class="select-input">
+                  <option value="theme-default">Theme Default</option>
+                  <option value="system">Windows System (Segoe UI)</option>
+                  <option value="geometric">Geometric (Bahnschrift)</option>
+                  <option value="rounded">Friendly Rounded</option>
+                  <option value="mono">Monospace (Cascadia / Consolas)</option>
+                  <option value="editorial">Editorial Serif (Georgia)</option>
+                </select>
               </div>
 
               <div class="setting-block">

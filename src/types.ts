@@ -30,6 +30,14 @@ export type LayoutMode =
   | "horizontal-bottom"
   | "floating-island";
 
+export type UiFont = "theme-default" | "system" | "geometric" | "rounded" | "mono" | "editorial";
+
+export interface LinkRule {
+  pattern: string;
+  action: "default-browser" | "in-app" | "custom-app";
+  appPath?: string | null;
+}
+
 export interface RamStats {
   rootPrivateMb: number;
   totalPrivateMb: number;
@@ -62,6 +70,7 @@ export interface AppSettings {
   islandOffsetPct: number;
   layoutMode: LayoutMode;
   theme: ThemeId;
+  uiFont: UiFont;
   uiMode: UiMode;
   showSplash: boolean;
   quickStartDismissed: boolean;
@@ -89,6 +98,9 @@ export interface AppSettings {
   quietHoursStart: string;
   quietHoursEnd: string;
   openExternalInBrowser: boolean;
+  spellcheckEnabled: boolean;
+  downloadDir?: string | null;
+  linkRules: LinkRule[];
   showShortcutHints: boolean;
   confirmBeforeRemove: boolean;
 }

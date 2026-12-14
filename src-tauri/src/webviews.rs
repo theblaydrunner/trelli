@@ -1,8 +1,50 @@
 use crate::adblock::AdBlocker;
-use crate::config::{service_data_dir, ServiceInstance};
+use crate::config::{service_data_dir, LinkRule, ServiceInstance};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 use url::Url;
+
+#[derive(Clone)]
+pub struct RuntimePolicies {
+    pub adblocker: AdBlocker,
+    pub allow_media_calls: Arc<AtomicBool>,
+    pub spellcheck_enabled: Arc<AtomicBool>,
+    pub download_dir: Arc<RwLock<Option<String>>>,
+    pub link_rules: Arc<RwLock<Vec<LinkRule>>>,
+}
+
+pub fn match_link_rule(url: &Url, rules: &[LinkRule]) -> Option<LinkRule> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    let full = url.as_str().to_ascii_lowercase();
+    for rule in rules {
+        let pat = rule.pattern.trim().to_ascii_lowercase();
+        if pat.is_empty() {
+            continue;
+        }
+        if host == pat || host.ends_with(&format!(".{pat}")) || full.contains(&pat) {
+            return Some(rule.clone());
+        }
+    }
+    None
+}
+
+fn open_with_rule(url: &Url, rule: &LinkRule) {
+    match rule.action.as_str() {
+        "custom-app" => {
+            if let Some(app_path) = rule.app_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                let _ = tauri_plugin_opener::open_url(url.as_str(), Some(app_path.trim()));
+                return;
+            }
+            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+        }
+        _ => {
+            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct LayoutMetrics {
@@ -17,7 +59,7 @@ pub fn service_label(service_id: &str) -> String {
     format!("svc-{service_id}")
 }
 
-fn force_dark_init_script(enabled: bool) -> String {
+fn service_init_script(force_dark: bool, spellcheck: bool) -> String {
     format!(
         r#"(function() {{
   const STYLE_ID = 'trelli-force-dark-style';
@@ -43,12 +85,20 @@ fn force_dark_init_script(enabled: bool) -> String {
       el.remove();
     }}
   }};
-  if ({enabled}) {{
-    if (document.documentElement) {{
-      window.__trelliSetForceDark(true);
-    }} else {{
-      document.addEventListener('DOMContentLoaded', () => window.__trelliSetForceDark(true), {{ once: true }});
-    }}
+  window.__trelliSetSpellcheck = function(on) {{
+    if (document.documentElement) document.documentElement.spellcheck = !!on;
+    document.querySelectorAll('textarea, input, [contenteditable]').forEach(el => {{
+      try {{ el.spellcheck = !!on; }} catch (_) {{}}
+    }});
+  }};
+  const applyInitial = () => {{
+    if ({force_dark}) window.__trelliSetForceDark(true);
+    window.__trelliSetSpellcheck({spellcheck});
+  }};
+  if (document.documentElement) {{
+    applyInitial();
+  }} else {{
+    document.addEventListener('DOMContentLoaded', applyInitial, {{ once: true }});
   }}
 }})();"#
     )
@@ -202,13 +252,11 @@ fn attach_native_hooks(
     webview: &tauri::Webview,
     app: AppHandle,
     service_id: String,
-    adblocker: AdBlocker,
-    allow_media_calls: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    policies: RuntimePolicies,
     dark_mode: String,
 ) {
-    use std::sync::atomic::Ordering;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_13, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        ICoreWebView2_13, ICoreWebView2_4, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
         COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
         COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
@@ -217,9 +265,10 @@ fn attach_native_hooks(
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
-        PermissionRequestedEventHandler, WebResourceRequestedEventHandler,
+        DownloadStartingEventHandler, PermissionRequestedEventHandler,
+        WebResourceRequestedEventHandler,
     };
-    use windows::core::{w, Interface, PWSTR};
+    use windows::core::{w, HSTRING, Interface, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, VK_ADD, VK_CONTROL, VK_MENU, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS,
         VK_SHIFT, VK_SUBTRACT,
@@ -296,6 +345,7 @@ fn attach_native_hooks(
             }
 
             // 3. Native Network-Layer Ad & Tracker Blocker (uBlock / EasyList rules)
+            let adblocker = policies.adblocker.clone();
             let _ = core
                 .AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
             let mut req_token = 0i64;
@@ -347,6 +397,7 @@ fn attach_native_hooks(
             let _ = core.add_DocumentTitleChanged(&title_handler, &mut title_token);
 
             // 5. Mic, Camera, Notifications & Clipboard Permissions for Voice/Video Calls
+            let allow_media_calls = policies.allow_media_calls.clone();
             let mut perm_token = 0i64;
             let perm_handler =
                 PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
@@ -371,6 +422,39 @@ fn attach_native_hooks(
                     Ok(())
                 }));
             let _ = core.add_PermissionRequested(&perm_handler, &mut perm_token);
+
+            // 6. Custom Download Directory routing (ICoreWebView2_4::add_DownloadStarting)
+            if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
+                let dl_dir_lock = policies.download_dir.clone();
+                let mut dl_token = 0i64;
+                let dl_handler =
+                    DownloadStartingEventHandler::create(Box::new(move |_sender, args| {
+                        let Some(args) = args else {
+                            return Ok(());
+                        };
+                        let custom_dir = dl_dir_lock
+                            .read()
+                            .ok()
+                            .and_then(|g| g.clone())
+                            .filter(|s| !s.trim().is_empty());
+                        if let Some(dir) = custom_dir {
+                            let target_dir = Path::new(&dir);
+                            if target_dir.is_dir() {
+                                let mut orig_ptr = PWSTR::null();
+                                if args.ResultFilePath(&mut orig_ptr).is_ok() {
+                                    let orig = take_pwstr(orig_ptr);
+                                    if let Some(fname) = Path::new(&orig).file_name() {
+                                        let dest = target_dir.join(fname);
+                                        let wide = HSTRING::from(dest.as_os_str());
+                                        let _ = args.SetResultFilePath(&wide);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    }));
+                let _ = core4.add_DownloadStarting(&dl_handler, &mut dl_token);
+            }
         }
     });
 }
@@ -380,19 +464,16 @@ fn attach_native_hooks(
     _webview: &tauri::Webview,
     _app: AppHandle,
     _service_id: String,
-    _adblocker: AdBlocker,
-    _allow_media_calls: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _policies: RuntimePolicies,
     _dark_mode: String,
 ) {
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn ensure_service_webview(
     app: &AppHandle,
     service: &ServiceInstance,
     layout: &LayoutMetrics,
-    adblocker: &AdBlocker,
-    allow_media_calls: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    policies: &RuntimePolicies,
     open_external_in_browser: bool,
     visible: bool,
 ) -> Result<(), String> {
@@ -422,16 +503,30 @@ pub fn ensure_service_webview(
         .ok_or_else(|| "Main window not found".to_string())?;
 
     let nav_base = service_base.clone();
+    let nav_rules = policies.link_rules.clone();
     let popup_base = service_base;
+    let popup_rules = policies.link_rules.clone();
     let popup_app = app.clone();
     let popup_label = label.clone();
-    let init_script = force_dark_init_script(service.dark_mode == "force-dark");
+    let init_script = service_init_script(
+        service.dark_mode == "force-dark",
+        policies.spellcheck_enabled.load(Ordering::Relaxed),
+    );
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
         .disable_drag_drop_handler()
         .initialization_script(&init_script)
         .on_navigation(move |url| {
+            if let Ok(rules) = nav_rules.read() {
+                if let Some(rule) = match_link_rule(url, &rules) {
+                    if rule.action == "in-app" {
+                        return true;
+                    }
+                    open_with_rule(url, &rule);
+                    return false;
+                }
+            }
             if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
                 true
             } else {
@@ -440,8 +535,19 @@ pub fn ensure_service_webview(
             }
         })
         .on_new_window(move |url, _features| {
-            // Fix for Google Passkey / SSO post-auth callbacks (e.g. mail.google.com/?...)
-            // Navigate same-domain callbacks inside the service webview instead of opening Firefox!
+            if let Ok(rules) = popup_rules.read() {
+                if let Some(rule) = match_link_rule(&url, &rules) {
+                    if rule.action == "in-app" {
+                        if let Some(wv) = popup_app.get_webview(&popup_label) {
+                            let _ = wv.navigate(url);
+                        }
+                        return NewWindowResponse::Deny;
+                    }
+                    open_with_rule(&url, &rule);
+                    return NewWindowResponse::Deny;
+                }
+            }
+
             if should_keep_in_webview(&url, &popup_base) {
                 let is_oauth_popup = url
                     .host_str()
@@ -458,8 +564,6 @@ pub fn ensure_service_webview(
                     return NewWindowResponse::Allow;
                 }
 
-                // Same-domain target="_blank" (e.g. Google Passkey finishing into mail.google.com):
-                // navigate the existing service webview cleanly in-place.
                 if let Some(wv) = popup_app.get_webview(&popup_label) {
                     let _ = wv.navigate(url);
                 }
@@ -483,8 +587,7 @@ pub fn ensure_service_webview(
         &webview,
         app.clone(),
         service.id.clone(),
-        adblocker.clone(),
-        allow_media_calls.clone(),
+        policies.clone(),
         service.dark_mode.clone(),
     );
 
@@ -496,6 +599,15 @@ pub fn ensure_service_webview(
     }
 
     Ok(())
+}
+
+pub fn apply_spellcheck_all(app: &AppHandle, services: &[ServiceInstance], enabled: bool) {
+    let js = format!("window.__trelliSetSpellcheck && window.__trelliSetSpellcheck({enabled});");
+    for svc in services {
+        if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
+            let _ = wv.eval(&js);
+        }
+    }
 }
 
 pub fn apply_service_dark_mode(app: &AppHandle, service_id: &str, dark_mode: &str) {
@@ -516,8 +628,7 @@ pub fn sync_visibility(
     sleeping_ids: &std::collections::HashSet<String>,
     overlay_open: bool,
     layout: &LayoutMetrics,
-    adblocker: &AdBlocker,
-    allow_media_calls: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    policies: &RuntimePolicies,
     open_external_in_browser: bool,
 ) {
     let bounds = content_bounds(app, layout).ok();
@@ -543,15 +654,8 @@ pub fn sync_visibility(
                 let _ = wv.hide();
             }
         } else if is_active {
-            let _ = ensure_service_webview(
-                app,
-                svc,
-                layout,
-                adblocker,
-                allow_media_calls,
-                open_external_in_browser,
-                true,
-            );
+            let _ =
+                ensure_service_webview(app, svc, layout, policies, open_external_in_browser, true);
         }
     }
 }
@@ -652,5 +756,32 @@ mod tests {
         m.layout_mode = "horizontal-bottom".into();
         let (p, s) = compute_bounds(1200.0, 800.0, &m);
         assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 704.0));
+    }
+
+    #[test]
+    fn matches_custom_link_routing_rules() {
+        let rules = vec![
+            LinkRule {
+                pattern: "zoom.us".into(),
+                action: "custom-app".into(),
+                app_path: Some("chrome.exe".into()),
+            },
+            LinkRule {
+                pattern: "docs.google.com".into(),
+                action: "in-app".into(),
+                app_path: None,
+            },
+        ];
+        let u1 = Url::parse("https://us02web.zoom.us/j/12345").unwrap();
+        let r1 = match_link_rule(&u1, &rules).expect("should match zoom.us");
+        assert_eq!(r1.action, "custom-app");
+        assert_eq!(r1.app_path.as_deref(), Some("chrome.exe"));
+
+        let u2 = Url::parse("https://docs.google.com/document/d/abc").unwrap();
+        let r2 = match_link_rule(&u2, &rules).expect("should match docs.google.com");
+        assert_eq!(r2.action, "in-app");
+
+        let u3 = Url::parse("https://example.org/hello").unwrap();
+        assert!(match_link_rule(&u3, &rules).is_none());
     }
 }

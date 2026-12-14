@@ -2570,3 +2570,43 @@ kbd {
   height: 28px;
   border-radius: 999px;
 }
+
+/* ===== v1.0.0 Custom Fonts, Download Dir & Link Rules ===== */
+:root[data-ui-font="system"] body,
+:root[data-ui-font="system"] #shell {
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif !important;
+}
+
+:root[data-ui-font="geometric"] body,
+:root[data-ui-font="geometric"] #shell {
+  font-family: "Bahnschrift", "Segoe UI", sans-serif !important;
+}
+
+:root[data-ui-font="rounded"] body,
+:root[data-ui-font="rounded"] #shell {
+  font-family: "Segoe UI Variable Display", "Trebuchet MS", "Segoe UI", sans-serif !important;
+}
+
+:root[data-ui-font="mono"] body,
+:root[data-ui-font="mono"] #shell {
+  font-family: "Cascadia Code", "Consolas", monospace !important;
+}
+
+:root[data-ui-font="editorial"] body,
+:root[data-ui-font="editorial"] #shell {
+  font-family: "Georgia", "Cambria", serif !important;
+}
+
+.form-row-dl {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.rule-form {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1fr auto;
+  gap: 6px;
+  margin-top: 4px;
+}

@@ -17,11 +17,13 @@ import type {
   GlassBlur,
   IconPack,
   LayoutMode,
+  LinkRule,
   RamStats,
   ServiceInstance,
   ThemeId,
   TileShape,
   TrayIconStyle,
+  UiFont,
   UiMode,
 } from "./types";
 
@@ -39,6 +41,7 @@ let state: AppStateSnapshot = {
     islandOffsetPct: 50,
     layoutMode: "vertical-left",
     theme: "liquid-glass",
+    uiFont: "theme-default",
     uiMode: "dark",
     showSplash: true,
     quickStartDismissed: false,
@@ -66,11 +69,14 @@ let state: AppStateSnapshot = {
     quietHoursStart: "19:00",
     quietHoursEnd: "08:00",
     openExternalInBrowser: true,
+    spellcheckEnabled: true,
+    downloadDir: null,
+    linkRules: [],
     showShortcutHints: true,
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "0.9.7",
+  version: "1.0.0",
   blockedRequests: 0,
   unreadCounts: {},
   sleepingIds: [],
@@ -138,6 +144,13 @@ const islandGripEl = document.getElementById("island-grip")!;
 const setSettingsModeEl = document.getElementById("set-settings-mode")!;
 const setExpandedSidebarEl = document.getElementById("set-expanded-sidebar") as HTMLInputElement;
 const setAddressBarEl = document.getElementById("set-address-bar") as HTMLInputElement;
+const setSpellcheckEl = document.getElementById("set-spellcheck") as HTMLInputElement;
+const setDownloadDirEl = document.getElementById("set-download-dir") as HTMLInputElement;
+const setUiFontEl = document.getElementById("set-ui-font") as HTMLSelectElement;
+const rulePatternEl = document.getElementById("rule-pattern") as HTMLInputElement;
+const ruleActionEl = document.getElementById("rule-action") as HTMLSelectElement;
+const ruleAppEl = document.getElementById("rule-app") as HTMLInputElement;
+const linkRulesListEl = document.getElementById("link-rules-list")!;
 const quickInputEl = document.getElementById("quick-input") as HTMLInputElement;
 const quickResultsEl = document.getElementById("quick-results")!;
 
@@ -231,6 +244,7 @@ function applyChromeSettings() {
   document.documentElement.dataset.iconPack = state.settings.iconPack || "glass";
   document.documentElement.dataset.layout = state.settings.layoutMode || "vertical-left";
   document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
+  document.documentElement.dataset.uiFont = state.settings.uiFont || "theme-default";
   document.documentElement.dataset.uiMode = state.settings.uiMode || "dark";
   document.documentElement.dataset.mini = state.settings.miniMode ? "true" : "false";
   document.documentElement.dataset.expandedSidebar = state.settings.expandedSidebar ? "true" : "false";
@@ -593,6 +607,10 @@ function renderSettingsModal() {
   setMiniModeEl.checked = state.settings.miniMode;
   setExpandedSidebarEl.checked = Boolean(state.settings.expandedSidebar);
   setAddressBarEl.checked = Boolean(state.settings.showAddressBar);
+  setSpellcheckEl.checked = state.settings.spellcheckEnabled !== false;
+  setDownloadDirEl.value = state.settings.downloadDir ?? "";
+  setUiFontEl.value = state.settings.uiFont || "theme-default";
+  renderLinkRulesList();
   setSettingsModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", (b.dataset.simple === "true") === Boolean(state.settings.simpleSettings));
   });
@@ -1035,6 +1053,63 @@ setExpandedSidebarEl.addEventListener("change", () => {
 });
 setAddressBarEl.addEventListener("change", () => {
   void saveSettingsPatch({ showAddressBar: setAddressBarEl.checked });
+});
+
+function renderLinkRulesList() {
+  linkRulesListEl.innerHTML = "";
+  const rules = state.settings.linkRules || [];
+  if (rules.length === 0) {
+    linkRulesListEl.innerHTML = `<p class="muted" style="font-size:12px">No custom link rules yet.</p>`;
+    return;
+  }
+  rules.forEach((rule, idx) => {
+    const row = document.createElement("div");
+    row.className = "settings-svc-row";
+    const desc =
+      rule.action === "in-app"
+        ? "Keep In-App"
+        : rule.action === "custom-app"
+          ? `Open in ${rule.appPath || "default browser"}`
+          : "Default Browser";
+    row.innerHTML = `
+      <div>
+        <div class="catalog-name">${rule.pattern}</div>
+        <div class="settings-svc-url">${desc}</div>
+      </div>
+      <button class="danger-btn">Remove</button>
+    `;
+    row.querySelector("button")!.addEventListener("click", () => {
+      const next = [...rules];
+      next.splice(idx, 1);
+      void saveSettingsPatch({ linkRules: next });
+    });
+    linkRulesListEl.appendChild(row);
+  });
+}
+
+setSpellcheckEl.addEventListener("change", () => {
+  void saveSettingsPatch({ spellcheckEnabled: setSpellcheckEl.checked });
+});
+setUiFontEl.addEventListener("change", () => {
+  void saveSettingsPatch({ uiFont: setUiFontEl.value as UiFont });
+});
+document.getElementById("btn-save-dl-dir")!.addEventListener("click", () => {
+  const dir = setDownloadDirEl.value.trim();
+  void saveSettingsPatch({ downloadDir: dir || null });
+});
+document.getElementById("btn-clear-dl-dir")!.addEventListener("click", () => {
+  setDownloadDirEl.value = "";
+  void saveSettingsPatch({ downloadDir: null });
+});
+document.getElementById("btn-add-rule")!.addEventListener("click", () => {
+  const pattern = rulePatternEl.value.trim();
+  if (!pattern) return;
+  const action = ruleActionEl.value as LinkRule["action"];
+  const appPath = ruleAppEl.value.trim() || null;
+  const next: LinkRule[] = [...(state.settings.linkRules || []), { pattern, action, appPath }];
+  rulePatternEl.value = "";
+  ruleAppEl.value = "";
+  void saveSettingsPatch({ linkRules: next });
 });
 
 // Drag Dynamic Island pill anywhere horizontally along the top edge

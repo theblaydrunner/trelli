@@ -52,6 +52,16 @@ fn default_dark_mode() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LinkRule {
+    pub pattern: String,
+    /// `"default-browser"` | `"in-app"` | `"custom-app"`
+    pub action: String,
+    #[serde(default)]
+    pub app_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     #[serde(default = "default_true")]
     pub custom_titlebar: bool,
@@ -73,6 +83,8 @@ pub struct AppSettings {
     pub layout_mode: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_ui_font")]
+    pub ui_font: String,
     #[serde(default = "default_ui_mode")]
     pub ui_mode: String,
     #[serde(default = "default_true")]
@@ -128,6 +140,12 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub open_external_in_browser: bool,
     #[serde(default = "default_true")]
+    pub spellcheck_enabled: bool,
+    #[serde(default)]
+    pub download_dir: Option<String>,
+    #[serde(default)]
+    pub link_rules: Vec<LinkRule>,
+    #[serde(default = "default_true")]
     pub show_shortcut_hints: bool,
     #[serde(default = "default_true")]
     pub confirm_before_remove: bool,
@@ -159,6 +177,10 @@ fn default_theme() -> String {
 
 fn default_ui_mode() -> String {
     "dark".to_string()
+}
+
+fn default_ui_font() -> String {
+    "theme-default".to_string()
 }
 
 fn default_icon_pack() -> String {
@@ -202,6 +224,7 @@ impl Default for AppSettings {
             island_offset_pct: 50.0,
             layout_mode: default_layout_mode(),
             theme: default_theme(),
+            ui_font: default_ui_font(),
             ui_mode: default_ui_mode(),
             show_splash: true,
             quick_start_dismissed: false,
@@ -229,6 +252,9 @@ impl Default for AppSettings {
             quiet_hours_start: default_quiet_start(),
             quiet_hours_end: default_quiet_end(),
             open_external_in_browser: true,
+            spellcheck_enabled: true,
+            download_dir: None,
+            link_rules: Vec::new(),
             show_shortcut_hints: true,
             confirm_before_remove: true,
         }
