@@ -1207,12 +1207,26 @@ async function adjustActiveZoom(delta: number | "reset") {
   });
 }
 
-// Draggable sidebar resize handle (works for Left, Right, Top & Bottom layouts)
+// Draggable sidebar resize handle (works smoothly for Left, Right, Top & Bottom layouts)
+// Temporarily lifts overlay during drag so child WebView2 never steals mouse events,
+// scales icons proportionally, and auto-snaps into Mini Mode at the smallest position!
 sidebarResizerEl.addEventListener("mousedown", (e) => {
   e.preventDefault();
   sidebarResizerEl.classList.add("resizing");
+  document.body.style.cursor =
+    state.settings.layoutMode === "horizontal-top" || state.settings.layoutMode === "horizontal-bottom"
+      ? "row-resize"
+      : "col-resize";
+
   const mode = state.settings.layoutMode || "vertical-left";
   const isHorizontal = mode === "horizontal-top" || mode === "horizontal-bottom";
+
+  let liveWidth = state.settings.sidebarWidth;
+  let liveIcon = state.settings.iconSize || 42;
+  let snappedMini = state.settings.miniMode;
+
+  // Hide child webview briefly during drag so mousemove never gets trapped by WebView2 HWND
+  void setOverlayOpen(true);
 
   const onMove = (ev: MouseEvent) => {
     if (isHorizontal) {
@@ -1221,31 +1235,60 @@ sidebarResizerEl.addEventListener("mousedown", (e) => {
         mode === "horizontal-top"
           ? ev.clientY - tbH
           : window.innerHeight - ev.clientY;
-      const iconSz = Math.max(24, Math.min(64, Math.round(barH - 18)));
-      document.documentElement.style.setProperty("--icon-size", `${iconSz}px`);
-      setIconSizeEl.value = String(iconSz);
-      iconSizeValEl.textContent = `${iconSz}px`;
+      const rawIcon = Math.max(24, Math.min(64, Math.round(barH - 18)));
+      snappedMini = rawIcon <= 28;
+      liveIcon = snappedMini ? 28 : rawIcon;
+
+      document.documentElement.dataset.mini = snappedMini ? "true" : "false";
+      if (snappedMini) {
+        document.documentElement.style.removeProperty("--icon-size");
+      } else {
+        document.documentElement.style.setProperty("--icon-size", `${liveIcon}px`);
+      }
+      setIconSizeEl.value = String(liveIcon);
+      iconSizeValEl.textContent = `${liveIcon}px`;
     } else {
-      const width =
+      const rawW =
         mode === "vertical-left"
           ? ev.clientX
           : window.innerWidth - ev.clientX;
-      const clamped = Math.max(40, Math.min(110, Math.round(width)));
-      document.documentElement.style.setProperty("--sidebar-width", `${clamped}px`);
-      setSidebarWidthEl.value = String(clamped);
-      sidebarWidthValEl.textContent = `${clamped}px`;
+      const clampedW = Math.max(40, Math.min(110, Math.round(rawW)));
+      snappedMini = clampedW <= 48;
+      liveWidth = snappedMini ? 44 : clampedW;
+      // Scale icons proportionally as the sidebar stretches!
+      liveIcon = snappedMini ? 28 : Math.max(28, Math.min(64, Math.round(clampedW - 20)));
+
+      document.documentElement.dataset.mini = snappedMini ? "true" : "false";
+      if (snappedMini) {
+        document.documentElement.style.removeProperty("--sidebar-width");
+        document.documentElement.style.removeProperty("--icon-size");
+      } else {
+        document.documentElement.style.setProperty("--sidebar-width", `${liveWidth}px`);
+        document.documentElement.style.setProperty("--icon-size", `${liveIcon}px`);
+      }
+      setSidebarWidthEl.value = String(liveWidth);
+      sidebarWidthValEl.textContent = `${liveWidth}px`;
+      setIconSizeEl.value = String(liveIcon);
+      iconSizeValEl.textContent = `${liveIcon}px`;
     }
   };
 
-  const onUp = () => {
+  const onUp = async () => {
     sidebarResizerEl.classList.remove("resizing");
+    document.body.style.cursor = "";
     window.removeEventListener("mousemove", onMove);
     window.removeEventListener("mouseup", onUp);
+
     if (isHorizontal) {
-      void saveSettingsPatch({ miniMode: false, iconSize: Number(setIconSizeEl.value) });
+      await saveSettingsPatch({ miniMode: snappedMini, iconSize: liveIcon });
     } else {
-      void saveSettingsPatch({ miniMode: false, sidebarWidth: Number(setSidebarWidthEl.value) });
+      await saveSettingsPatch({
+        miniMode: snappedMini,
+        sidebarWidth: liveWidth,
+        iconSize: liveIcon,
+      });
     }
+    await setOverlayOpen(false);
   };
 
   window.addEventListener("mousemove", onMove);

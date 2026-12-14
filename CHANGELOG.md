@@ -2,6 +2,11 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [0.8.1] - 2026-12-15
+### Fixed
+- **Smooth Live Sidebar Dragging & Proportional Icon Scaling:** Temporarily lifts the child webview overlay during edge-dragging so WebView2 never steals mouse events; sidebar width and icon sizes now stretch smoothly in real time.
+- **Auto-Snap Mini Mode:** Dragging the sidebar to its smallest position (`≤ 48px` vertical / `≤ 28px` horizontal) automatically snaps into crisp **Mini Mode**; dragging wider smoothly exits Mini Mode and scales icons back up.
+
 ## [0.8.0] - 2026-12-15
 ### Added
 - **Service Groups & Visual Dividers:** Assign services to groups (auto-adds hairline dividers between groups) or toggle manual *"Divider after"* in *Customize…* (works in both vertical and horizontal layouts).
