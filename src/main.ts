@@ -1738,8 +1738,12 @@ async function refreshRamStats() {
     ramPillTextEl.textContent = `${physMb} MB`;
     btnRamStatsEl.classList.remove("ram-ok", "ram-warn", "ram-high");
     btnRamStatsEl.classList.add(`ram-${stats.level}`);
+    const pctPart =
+      stats.systemRamGb > 0
+        ? ` · ${stats.systemRamPct.toFixed(1)}% of ${Math.round(stats.systemRamGb)} GB`
+        : "";
     ramTotalValEl.textContent = `${stats.totalWorkingSetMb.toFixed(0)} MiB`;
-    ramShellValEl.textContent = `Shell ${stats.rootPrivateMb.toFixed(1)} MiB · Commit ${stats.totalPrivateMb.toFixed(0)} MiB · ${stats.processCount} procs`;
+    ramShellValEl.textContent = `Shell ${stats.rootPrivateMb.toFixed(1)} MiB · ${stats.processCount} procs${pctPart}`;
 
     ramServiceListEl.innerHTML = "";
     for (const svc of state.services) {

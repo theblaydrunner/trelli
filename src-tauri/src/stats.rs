@@ -6,6 +6,8 @@ pub struct RamStats {
     pub root_private_mb: f64,
     pub total_private_mb: f64,
     pub total_working_set_mb: f64,
+    pub system_ram_gb: f64,
+    pub system_ram_pct: f64,
     pub process_count: usize,
     pub level: String, // "ok" | "warn" | "high"
 }
@@ -60,28 +62,45 @@ fn collect_tree_pids() -> (u32, std::collections::HashSet<u32>) {
 pub fn collect_ram_stats() -> RamStats {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::ProcessStatus::{
-        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
     };
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     let (root_pid, tree_pids) = collect_tree_pids();
 
-    let mut root_priv_bytes = 0u64;
-    let mut total_priv_bytes = 0u64;
-    let mut total_ws_bytes = 0u64;
+    let mut root_priv_ws_bytes = 0u64;
+    let mut total_commit_bytes = 0u64;
+    let mut total_priv_ws_bytes = 0u64;
 
     for &pid in &tree_pids {
         unsafe {
             if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-                let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
-                let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-                if K32GetProcessMemoryInfo(handle, &mut pmc as *mut _ as *mut _, size).as_bool() {
-                    let priv_b = pmc.PrivateUsage as u64;
-                    let ws_b = pmc.WorkingSetSize as u64;
-                    total_priv_bytes = total_priv_bytes.saturating_add(priv_b);
-                    total_ws_bytes = total_ws_bytes.saturating_add(ws_b);
+                // PROCESS_MEMORY_COUNTERS_EX2 gives PrivateWorkingSetSize — the exact same
+                // "Memory (active private working set)" metric shown in Windows Task Manager,
+                // without double-counting shared Chromium DLLs across child processes.
+                let mut pmc2 = PROCESS_MEMORY_COUNTERS_EX2::default();
+                let size2 = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+                if K32GetProcessMemoryInfo(handle, &mut pmc2 as *mut _ as *mut _, size2).as_bool() {
+                    let priv_ws = pmc2.PrivateWorkingSetSize as u64;
+                    let commit_b = pmc2.PrivateUsage as u64;
+                    total_priv_ws_bytes = total_priv_ws_bytes.saturating_add(priv_ws);
+                    total_commit_bytes = total_commit_bytes.saturating_add(commit_b);
                     if pid == root_pid {
-                        root_priv_bytes = priv_b;
+                        root_priv_ws_bytes = priv_ws;
+                    }
+                } else {
+                    let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
+                    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+                    if K32GetProcessMemoryInfo(handle, &mut pmc as *mut _ as *mut _, size).as_bool()
+                    {
+                        let ws_b = pmc.WorkingSetSize as u64;
+                        let commit_b = pmc.PrivateUsage as u64;
+                        total_priv_ws_bytes = total_priv_ws_bytes.saturating_add(ws_b);
+                        total_commit_bytes = total_commit_bytes.saturating_add(commit_b);
+                        if pid == root_pid {
+                            root_priv_ws_bytes = ws_b;
+                        }
                     }
                 }
                 let _ = CloseHandle(handle);
@@ -89,12 +108,35 @@ pub fn collect_ram_stats() -> RamStats {
         }
     }
 
+    let mut sys_total_bytes = 0u64;
+    unsafe {
+        let mut ms = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if GlobalMemoryStatusEx(&mut ms).is_ok() {
+            sys_total_bytes = ms.ullTotalPhys;
+        }
+    }
+
     let to_mb = |b: u64| ((b as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
-    let total_private_mb = to_mb(total_priv_bytes);
-    let total_working_set_mb = to_mb(total_ws_bytes);
-    let level = if total_working_set_mb >= 1500.0 {
+    let total_private_mb = to_mb(total_commit_bytes);
+    let total_working_set_mb = to_mb(total_priv_ws_bytes);
+    let system_ram_gb = if sys_total_bytes > 0 {
+        ((sys_total_bytes as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let system_ram_pct = if sys_total_bytes > 0 {
+        ((total_priv_ws_bytes as f64 / sys_total_bytes as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    // Clinical color coding based on true Private Working Set (Task Manager RAM) & system %
+    let level = if total_working_set_mb >= 1400.0 || system_ram_pct >= 12.0 {
         "high"
-    } else if total_working_set_mb >= 850.0 {
+    } else if total_working_set_mb >= 750.0 || system_ram_pct >= 6.0 {
         "warn"
     } else {
         "ok"
@@ -102,9 +144,11 @@ pub fn collect_ram_stats() -> RamStats {
     .to_string();
 
     RamStats {
-        root_private_mb: to_mb(root_priv_bytes),
+        root_private_mb: to_mb(root_priv_ws_bytes),
         total_private_mb,
         total_working_set_mb,
+        system_ram_gb,
+        system_ram_pct,
         process_count: tree_pids.len(),
         level,
     }
@@ -336,6 +380,8 @@ pub fn collect_ram_stats() -> RamStats {
         root_private_mb: 0.0,
         total_private_mb: 0.0,
         total_working_set_mb: 0.0,
+        system_ram_gb: 0.0,
+        system_ram_pct: 0.0,
         process_count: 1,
         level: "ok".into(),
     }

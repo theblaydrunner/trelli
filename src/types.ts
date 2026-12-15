@@ -54,6 +54,8 @@ export interface RamStats {
   rootPrivateMb: number;
   totalPrivateMb: number;
   totalWorkingSetMb: number;
+  systemRamGb: number;
+  systemRamPct: number;
   processCount: number;
   level: "ok" | "warn" | "high";
 }

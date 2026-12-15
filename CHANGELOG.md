@@ -2,6 +2,11 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.10] - 2026-12-15
+### Fixed
+- **Exact Windows Task Manager RAM Parity (`PrivateWorkingSetSize`):** Replaced total `WorkingSetSize` (which double-counted shared `msedge.dll` pages across every Chromium child process) with native Win32 `PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize` — zero external tools, works natively on every Windows 10/11 PC, and matches Task Manager's Memory column to the exact megabyte.
+- **Clinical Color-Coding & System RAM Share:** Color-codes the RAM pill clinically using true Private Working Set + `% of total system RAM` via `GlobalMemoryStatusEx` (`ok` < 750 MiB & < 6%, `warn` 750–1,400 MiB or 6–12%, `high` >= 1,400 MiB or >= 12%), and displays the exact `% of system RAM` in the popover.
+
 ## [1.2.9] - 2026-12-15
 ### Added
 - **Native Light & Force Light Website Themes:** Added `Native Light` (`COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT`) and `Force Light` CSS options alongside `System`, `Native Dark`, and `Force Dark` in both **Settings → Appearance → Default website theme** and every service's **Customize** modal.
