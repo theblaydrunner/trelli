@@ -91,9 +91,10 @@ pub fn collect_ram_stats() -> RamStats {
 
     let to_mb = |b: u64| ((b as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
     let total_private_mb = to_mb(total_priv_bytes);
-    let level = if total_private_mb >= 1800.0 {
+    let total_working_set_mb = to_mb(total_ws_bytes);
+    let level = if total_working_set_mb >= 1500.0 {
         "high"
-    } else if total_private_mb >= 1000.0 {
+    } else if total_working_set_mb >= 850.0 {
         "warn"
     } else {
         "ok"
@@ -103,7 +104,7 @@ pub fn collect_ram_stats() -> RamStats {
     RamStats {
         root_private_mb: to_mb(root_priv_bytes),
         total_private_mb,
-        total_working_set_mb: to_mb(total_ws_bytes),
+        total_working_set_mb,
         process_count: tree_pids.len(),
         level,
     }

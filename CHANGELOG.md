@@ -2,6 +2,13 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.9] - 2026-12-15
+### Added
+- **Native Light & Force Light Website Themes:** Added `Native Light` (`COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT`) and `Force Light` CSS options alongside `System`, `Native Dark`, and `Force Dark` in both **Settings → Appearance → Default website theme** and every service's **Customize** modal.
+
+### Fixed
+- **Accurate Physical RAM Indicator:** The top-right RAM pill now reports actual **Physical Working Set** (matching Windows Task Manager & Argus) instead of Virtual Private Commit (which included paged-out/reserved memory and made ~375–550 MB of live RAM look like 1,696 MB). Both Physical RAM and Virtual Commit are shown inside the RAM popover.
+
 ## [1.2.8] - 2026-12-15
 ### Fixed
 - **Click Windows Notification → Open Service & Chat:** Clicking a native Windows toast notification (e.g. from WhatsApp, Messenger, or Google Messages) now automatically restores Trelli from the tray/background, brings the window to the front, switches to the exact service that fired the alert, and lets the web app open that conversation.

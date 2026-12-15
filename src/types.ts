@@ -1,4 +1,9 @@
-export type DarkModePolicy = "system" | "native-dark" | "force-dark";
+export type DarkModePolicy =
+  | "system"
+  | "native-light"
+  | "native-dark"
+  | "force-light"
+  | "force-dark";
 
 export interface ServiceInstance {
   id: string;

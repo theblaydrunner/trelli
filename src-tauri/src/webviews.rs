@@ -63,7 +63,7 @@ pub fn service_label(service_id: &str) -> String {
 }
 
 fn service_init_script(
-    force_dark: bool,
+    dark_mode: &str,
     spellcheck: bool,
     mic_id: Option<&str>,
     cam_id: Option<&str>,
@@ -71,6 +71,8 @@ fn service_init_script(
     custom_css: Option<&str>,
     desktop_notifications: bool,
 ) -> String {
+    let force_dark = dark_mode == "force-dark";
+    let force_light = dark_mode == "force-light";
     let mic_json = serde_json::to_string(&mic_id).unwrap_or_else(|_| "null".into());
     let cam_json = serde_json::to_string(&cam_id).unwrap_or_else(|_| "null".into());
     let spk_json = serde_json::to_string(&speaker_id).unwrap_or_else(|_| "null".into());
@@ -78,6 +80,7 @@ fn service_init_script(
     format!(
         r#"(function() {{
   const STYLE_ID = 'trelli-force-dark-style';
+  const LIGHT_STYLE_ID = 'trelli-force-light-style';
   const CUSTOM_CSS_ID = 'trelli-custom-user-css';
   const CSS = `
     html {{
@@ -88,13 +91,40 @@ fn service_init_script(
       filter: invert(1) hue-rotate(180deg) !important;
     }}
   `;
+  const LIGHT_CSS = `
+    html {{
+      color-scheme: light !important;
+      filter: invert(0.92) hue-rotate(180deg) !important;
+      background: #ffffff !important;
+    }}
+    img, video, picture, canvas, iframe, [style*="background-image"] {{
+      filter: invert(1) hue-rotate(180deg) !important;
+    }}
+  `;
   window.__trelliSetForceDark = function(on) {{
     let el = document.getElementById(STYLE_ID);
     if (on) {{
+      const lightEl = document.getElementById(LIGHT_STYLE_ID);
+      if (lightEl) lightEl.remove();
       if (!el) {{
         el = document.createElement('style');
         el.id = STYLE_ID;
         el.textContent = CSS;
+        (document.head || document.documentElement).appendChild(el);
+      }}
+    }} else if (el) {{
+      el.remove();
+    }}
+  }};
+  window.__trelliSetForceLight = function(on) {{
+    let el = document.getElementById(LIGHT_STYLE_ID);
+    if (on) {{
+      const darkEl = document.getElementById(STYLE_ID);
+      if (darkEl) darkEl.remove();
+      if (!el) {{
+        el = document.createElement('style');
+        el.id = LIGHT_STYLE_ID;
+        el.textContent = LIGHT_CSS;
         (document.head || document.documentElement).appendChild(el);
       }}
     }} else if (el) {{
@@ -197,6 +227,7 @@ fn service_init_script(
   }}
   const applyInitial = () => {{
     if ({force_dark}) window.__trelliSetForceDark(true);
+    if ({force_light}) window.__trelliSetForceLight(true);
     window.__trelliSetCustomCss({css_json});
     window.__trelliSetSpellcheck({spellcheck});
   }};
@@ -431,19 +462,19 @@ pub fn content_bounds(
 fn apply_preferred_color_scheme(webview: &tauri::Webview, dark_mode: &str) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_13, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
     };
     use windows::core::Interface;
 
-    let prefer_dark = dark_mode == "native-dark" || dark_mode == "force-dark";
+    let mode = dark_mode.to_string();
     let _ = webview.with_webview(move |platform_wv| unsafe {
         if let Ok(core) = platform_wv.controller().CoreWebView2() {
             if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
                 if let Ok(profile) = core13.Profile() {
-                    let scheme = if prefer_dark {
-                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
-                    } else {
-                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO
+                    let scheme = match mode.as_str() {
+                        "native-dark" | "force-dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+                        "native-light" | "force-light" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+                        _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
                     };
                     let _ = profile.SetPreferredColorScheme(scheme);
                 }
@@ -586,7 +617,8 @@ fn attach_native_hooks(
         COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
         COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
         COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
@@ -658,13 +690,13 @@ fn attach_native_hooks(
         let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
 
         if let Ok(core) = controller.CoreWebView2() {
-            // 2. Native WebView2 Preferred Color Scheme (prefers-color-scheme: dark)
+            // 2. Native WebView2 Preferred Color Scheme (prefers-color-scheme: light / dark / auto)
             if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
                 if let Ok(profile) = core13.Profile() {
-                    let scheme = if dark_mode == "native-dark" || dark_mode == "force-dark" {
-                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
-                    } else {
-                        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO
+                    let scheme = match dark_mode.as_str() {
+                        "native-dark" | "force-dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+                        "native-light" | "force-light" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+                        _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
                     };
                     let _ = profile.SetPreferredColorScheme(scheme);
                 }
@@ -897,7 +929,7 @@ pub fn ensure_service_webview(
         .ok()
         .and_then(|g| g.clone());
     let init_script = service_init_script(
-        service.dark_mode == "force-dark",
+        &service.dark_mode,
         policies.spellcheck_enabled.load(Ordering::Relaxed),
         mic_pref.as_deref(),
         cam_pref.as_deref(),
@@ -1055,9 +1087,10 @@ pub fn set_all_memory_target_low(app: &AppHandle, services: &[ServiceInstance], 
 pub fn apply_service_dark_mode(app: &AppHandle, service_id: &str, dark_mode: &str) {
     if let Some(wv) = app.get_webview(&service_label(service_id)) {
         apply_preferred_color_scheme(&wv, dark_mode);
-        let force = dark_mode == "force-dark";
+        let force_dark = dark_mode == "force-dark";
+        let force_light = dark_mode == "force-light";
         let _ = wv.eval(format!(
-            "window.__trelliSetForceDark && window.__trelliSetForceDark({force});"
+            "window.__trelliSetForceDark && window.__trelliSetForceDark({force_dark}); window.__trelliSetForceLight && window.__trelliSetForceLight({force_light});"
         ));
     }
 }

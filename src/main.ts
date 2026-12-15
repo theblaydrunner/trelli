@@ -1734,11 +1734,12 @@ document.querySelectorAll("[data-close]").forEach((btn) => {
 async function refreshRamStats() {
   try {
     const stats = await invoke<RamStats>("get_ram_stats");
-    ramPillTextEl.textContent = `${Math.round(stats.totalPrivateMb)} MB`;
+    const physMb = Math.round(stats.totalWorkingSetMb);
+    ramPillTextEl.textContent = `${physMb} MB`;
     btnRamStatsEl.classList.remove("ram-ok", "ram-warn", "ram-high");
     btnRamStatsEl.classList.add(`ram-${stats.level}`);
-    ramTotalValEl.textContent = `${stats.totalPrivateMb.toFixed(0)} MiB`;
-    ramShellValEl.textContent = `${stats.rootPrivateMb.toFixed(1)} MiB · ${stats.processCount} procs`;
+    ramTotalValEl.textContent = `${stats.totalWorkingSetMb.toFixed(0)} MiB`;
+    ramShellValEl.textContent = `Shell ${stats.rootPrivateMb.toFixed(1)} MiB · Commit ${stats.totalPrivateMb.toFixed(0)} MiB · ${stats.processCount} procs`;
 
     ramServiceListEl.innerHTML = "";
     for (const svc of state.services) {
