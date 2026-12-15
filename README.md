@@ -1,62 +1,167 @@
-<p align="center">
-  <img src="assets/trelli-logo.png" alt="Trelli Logo" width="128" height="128" />
-</p>
+<div align="center">
+  <img src="assets/trelli-banner.jpg" alt="Trelli — Ultra-Lightweight Local Messenger Hub for Windows" width="100%" />
 
-<h1 align="center">Trelli v1.0.0</h1>
+  <br />
+  <br />
 
-<p align="center">
-  <strong>Ultra-lightweight, 100% local, open-source desktop messenger &amp; web-app hub for Windows.</strong><br/>
-  Built with <strong>Rust + Tauri v2</strong> and native Windows <strong>WebView2</strong> — zero Electron, zero telemetry, zero paywalls.
-</p>
+  <h1>Trelli</h1>
+  <p><strong>Ultra-lightweight, 100% local, open-source Windows desktop messenger &amp; web-app hub — built with Rust, Tauri v2 &amp; native WebView2 (zero Electron).</strong></p>
 
-<p align="center">
-  <a href="https://github.com/theblaydrunner/trelli/releases/latest">Download v1.0.0</a> ·
-  <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="docs/DESIGN.md">Design System</a> ·
-  <a href="https://github.com/theblaydrunner/trelli/issues">Report a Bug</a>
-</p>
+  <p>
+    <a href="https://github.com/theblaydrunner/trelli/releases/latest">
+      <img src="https://img.shields.io/github/v/release/theblaydrunner/trelli?style=flat-square&color=38bdf8&label=Latest%20Release" alt="Latest Release" />
+    </a>
+    <a href="https://github.com/theblaydrunner/trelli/blob/main/LICENSE">
+      <img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" alt="MIT License" />
+    </a>
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0ea5e9?style=flat-square" alt="Windows 10/11" />
+    <img src="https://img.shields.io/badge/Installer-1.29%20MiB-a78bfa?style=flat-square" alt="1.29 MiB Installer" />
+    <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2%20%2B%20WebView2-f97316?style=flat-square" alt="Rust + Tauri v2 + WebView2" />
+  </p>
 
----
-
-## Live Benchmarks (`v1.0.0` — 4 Active Services: WhatsApp, Messenger, Google Messages, Gmail)
-
-| Metric | Trelli `v1.0.0` |
-| :--- | :--- |
-| **Windows Installer (NSIS `.exe`)** | **~1.4 MiB** |
-| **Standalone Portable (`trelli.exe`)** | **~3.7 MiB** |
-| **Rust Shell Process (`trelli.exe`)** | **~6.5 MiB private** *(0.0% idle CPU, zero leak)* |
-| **Shared WebView2 Engine (4 Active Apps)** | **~950 MiB private** *(-65% vs isolated envs; sleep idle tabs to 0 MiB)* |
-
----
-
-## Key Features (`v1.0.0`)
-- **Ultra-Low RAM Engine + Live RAM Monitor:** Shared WebView2 engine for unique apps + automatic isolated profiles for 2nd+ accounts, middle-click & idle auto-sleep timers, and a **Top-Right Live RAM Stats Bubble** with emerald/amber/red usage alerts & 1-click Sleep/Wake.
-- **5 Moddable Layouts & Draggable Chrome:** Switch live between **Left Rail**, **Right Rail**, **Top Bar**, **Bottom Dock**, and **Floating Dynamic Island / Notch Dock**; drag the sidebar edge live (auto-snaps into **Mini Mode**), or toggle **Detailed Sidebar** (with service names) & **Address Bar**.
-- **5 Distinct Design-System Themes + Light/Dark Toggle + Custom Fonts:** *Liquid Glass*, *Swiss Minimal*, *Neo-Brutalist*, *Soft Clay*, and *Cyber OLED* (plus classic palettes), 1-click Light/Dark UI switch, custom accents, **Custom UI Font Picker**, **5 Icon Packs** (including **OG Brand HQ**), 4 Tile Shapes, Glass Blur intensity, animated neon splash screen, and Quick Start Guide.
-- **Calls, Notifications, Tray & Focus Mode:** Native WebView2 Mic/Camera/Call permissions, System Tray with 4 customizable icon styles + dynamic red unread dot, Windows taskbar badge & flash on new message, **Mark as Read**, Per-Service Mute, Focus Mode (DND / 1h Pause), and Quiet Hours.
-- **Built-In Privacy & Power Controls:** Native Rust network-layer Ad & Tracker Blocker (uBlock/EasyList rules), Per-Site Dark Mode (*System / Native Dark / Force Dark CSS*), **Custom Download Directory**, **Spell Checker toggle**, **Custom Link Routing Rules** (per-domain browser/app), Service Groups & Dividers, Backup/Restore `.json`, `Ctrl+K` Quick Switcher, Always on Top, Confirm on Quit, Launch with Windows, and live GitHub *Check for Updates*.
+  <p>
+    <a href="https://github.com/theblaydrunner/trelli/releases/latest"><strong>⬇ Download Windows Installer (.exe)</strong></a>
+    &nbsp;·&nbsp;
+    <a href="docs/GUIDE.md">User Guide</a>
+    &nbsp;·&nbsp;
+    <a href="docs/ARCHITECTURE.md">Architecture</a>
+    &nbsp;·&nbsp;
+    <a href="docs/TROUBLESHOOTING.md">FAQ &amp; Troubleshooting</a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/theblaydrunner/trelli/issues">Report a Bug</a>
+  </p>
+</div>
 
 ---
 
-## Install
+## Live Preview
 
-Download from [**GitHub Releases**](https://github.com/theblaydrunner/trelli/releases/latest):
-- **Windows Installer (Recommended):** `Trelli_1.0.0_x64-setup.exe` (~1.4 MiB) — installs cleanly to `%LOCALAPPDATA%\Trelli\` with Start Menu & Desktop shortcuts.
-- **Portable `.zip`:** `Trelli_1.0.0_x64-portable.zip` — contains only `trelli.exe` and `README.md`.
+<div align="center">
+  <img src="assets/trelli-demo.gif" alt="Trelli v1.2.0 Animated Showcase" width="90%" />
+  <br />
+  <sub><em>31-service catalog · Subdivided Simple/Advanced Settings · Ctrl+K Quick Switcher · Live RAM Monitor · 1.29 MiB Installer</em></sub>
+</div>
 
 ---
 
-## Development
+## Why Trelli? (Verified Benchmark vs. Electron Hubs)
+
+Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chromium + Node.js and routinely consume **1.5 – 2.5 GB+ RAM** and **100+ MB** of installer bloat — or lock workspaces behind monthly subscriptions. **Trelli** uses native Windows **WebView2** with a pure-Rust multi-tier memory governor:
+
+| Metric (4 Live Apps: WhatsApp, Messenger, Google Messages, Gmail) | Trelli `v1.2.0` | Electron Hubs *(Rambox / Ferdium)* |
+| :--- | :--- | :--- |
+| **Installer Size** | **`1.29 MiB`** (NSIS) / **`3.31 MiB`** (Portable) | `85 – 190 MiB` |
+| **Rust Shell Footprint** | **`6.4 MiB`** Private RAM | `180 – 350 MiB` (Node + Electron) |
+| **4 Active Services RAM** | **`686 MiB`** Private (`12` procs) | `1,500 – 2,600 MiB` (`35+` procs) |
+| **Background Tab RAM** | **`15 – 20 MiB`** (`SetMemoryUsageTargetLevel(LOW)`) | `150 – 400 MiB` per tab |
+| **Accounts, Telemetry & Paywalls** | **None — 100% Local & MIT Open Source** | Accounts / Pro tiers / Telemetry |
+
+---
+
+## Feature Highlights
+
+### ⚡ Next-Gen Low-RAM Engine
+- **Unified Single WebView2 Engine:** Main shell and unique services share one Chromium Browser + GPU + Network + Storage stack (`profiles/shared`), while duplicate accounts automatically get isolated local profiles (`profiles/<id>`).
+- **Automatic Background Low-Memory Target (`ICoreWebView2_19`):** Inactive tabs (and all tabs when minimized to tray) drop to `~15–20 MiB` physical RAM while keeping WebSockets, live chats, and unread badges 100% alive.
+- **Fast Sleep (`TrySuspend`) vs. Deep Sleep (`0 MiB`):** Middle-click any icon to hibernate immediately — pick instant zero-reload *Fast Sleep* or `0 MiB` *Deep Sleep*, plus per-service idle auto-sleep timers.
+- **Audio Call Guardrail (`IsDocumentPlayingAudio`):** Never auto-sleeps or interrupts a tab during an active voice/video call or voice note.
+- **Eco / Ultra-Low RAM Mode & Lazy Startup:** Optional `--disable-gpu` Eco Mode (~250 MiB lower RAM) and *Wake on Click* startup mode.
+- **Live RAM Stats Pill:** Click the top-right `● MB` pill to monitor real-time process-tree RAM and Sleep/Wake apps in the background.
+
+### 🧩 Multitasking & Productivity
+- **31-Service Catalog + Custom URLs:** WhatsApp, Telegram, Instagram DMs, Messenger, TikTok DMs, WeChat, Discord, X DMs, Google Messages, Gmail, Outlook, Slack, Teams, Google Chat, LinkedIn, Proton Mail, iCloud Mail, ChatGPT, Claude, Gemini, Perplexity, Copilot, DeepSeek, Grok, WhatsApp Business, Meta Business Suite, Shopee, TikTok Shop, Lazada, Temu, Carousell, and any custom web app.
+- **Split-View (2 Apps Side-by-Side):** Right-click any service → **Open side-by-side (Split-View)** to pin a second app `50/50` beside your active service.
+- **Workspace Profiles (`All` / `Personal` / `Work`):** Automatic pill switcher for your groups with optional **Auto-sleep hidden workspace groups** when switching off work.
+- **Global Summon Hotkey (`Ctrl + Alt + T`) & `Ctrl + K` Quick Switcher:** Summon or hide Trelli from anywhere in Windows, jump to any service with `Ctrl + 1..9`, or jump straight to the next unread app with **`Ctrl + U`**.
+- **Built-in Native Ad & Tracker Blocker:** Blocks ads & trackers at the WebView2 network layer (`WebResourceRequested` uBlock/EasyList rules — zero browser extension RAM).
+
+### 🎨 Moddable UI, Themes & Layouts
+- **5 Layouts:** *Left Rail*, *Right Rail*, *Top Bar*, *Bottom Dock*, and **True Transparent Floating Dynamic Notch** (drags freely over full-bleed webpages, `0 MiB` when unused).
+- **5 Design-System Themes + Classic Palettes:** *Liquid Glass*, *Swiss Minimal*, *Neo-Brutalist*, *Soft Clay*, *Cyber OLED*, *Ocean*, *Forest*, and *Sakura* — with a **1-Click Dark / Light Mode** toggle and **Custom UI Font Picker**.
+- **5 Icon Packs:** *OG Brand HQ* (transparent vector brand logos), *Glass Prism*, *Neon Glow*, *Solid Vivid*, and *Minimal Mono*.
+- **Draggable Sidebar, Mini Mode & Detailed Sidebar:** Stretch smoothly by dragging the edge (auto-snaps into Mini Mode at minimum width) or expand to show service names.
+- **Per-Site Dark Mode & Custom CSS:** Choose *System*, *Native Dark*, or *Force Dark CSS* per site, plus a per-service **Custom CSS** box in *Customize…*.
+
+### 📞 Calls, Audio/Video & Smart Notifications
+- **Dedicated `Audio & Video` Settings Tab:** Pick your preferred **Microphone**, **Camera**, and **Audio Output (Speaker / Headset)** with a **Live Mic Volume Meter**, **Live Camera Preview**, and **Speaker Test**.
+- **Custom Notification Chimes:** 5 built-in zero-bloat Web Audio chimes (*Glass Drop*, *Soft Ping*, *Double Chime*, *Subtle Pop*, *Retro Bell*, or *None*) with a **Test** button.
+- **Event-Driven Unread Badges & Rich Tray Hover:** Live sidebar unread pills, dynamic red tray dot (4 customizable tray icon styles), Windows taskbar badge, and hover tooltips listing exact per-app unreads (`Trelli — WhatsApp (2), Gmail (1)`).
+- **Focus Controls:** Global Do Not Disturb, Pause 1h, Quiet Hours schedule, Per-Service Mute, and **Per-Tab Audio Mute** (`ICoreWebView2_8::SetIsMuted`).
+
+### 🔒 100% Local, Private & Clean Storage
+- **Disk Cache Size Meter & Safe Cache Cleaner:** Clear gigabytes of Chromium media caches in 1 click inside *Settings → Storage & Backup* while keeping **100% of cookies & logins intact**.
+- **Custom Download Directory** (native Windows Explorer **Browse…** picker) & **Custom Link Routing Rules** (route domains like `zoom.us` or `github.com` to Firefox/Chrome/In-App).
+- **1-Click Backup & Restore (`.json`)** + upgrade-safe persistent sessions + remembered window size & monitor position.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshot-catalog.png" alt="Trelli 31-Service Catalog" />
+      <br /><strong>31-Service Catalog &amp; Multi-Account Support</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshot-settings.png" alt="Trelli Subdivided Settings" />
+      <br /><strong>Subdivided Simple / Advanced Settings</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="assets/screenshot-switcher.png" alt="Trelli Ctrl+K Quick Switcher" width="75%" />
+      <br /><strong><code>Ctrl + K</code> Command Palette &amp; Quick Switcher (144 MB Live RAM)</strong>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Installation (Windows 10 / 11 x64)
+
+1. Go to the **[Latest GitHub Release](https://github.com/theblaydrunner/trelli/releases/latest)**.
+2. Choose your preferred format:
+   - **Recommended — Windows Installer (`Trelli_1.2.0_x64-setup.exe`, `1.29 MiB`):** Installs cleanly per-user (no admin required) with Start Menu & Desktop shortcuts.
+   - **Portable ZIP (`Trelli-v1.2.0-portable-x64.zip`):** Extract anywhere and double-click `trelli.exe`.
+3. *(First run)* If Windows SmartScreen appears on an unsigned open-source build, click **More info → Run anyway**.
+
+---
+
+## Documentation & Guides
+
+- **[User Guide (`docs/GUIDE.md`)](docs/GUIDE.md)** — Full walkthrough of multi-account setup, RAM tuning, Split-View, Workspace Profiles, Audio/Video testing, and shortcuts.
+- **[Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)** — How Trelli's single-window multi-webview engine, unified `profiles/shared` environment, and Win32/COM hooks work.
+- **[Troubleshooting & FAQ (`docs/TROUBLESHOOTING.md`)](docs/TROUBLESHOOTING.md)** — SmartScreen, Passkeys, cache cleaning, 8 GB laptop tuning, and mic/camera tips.
+- **[Design System (`docs/DESIGN.md`)](docs/DESIGN.md)** — Visual craft principles and theme tokens.
+- **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)** — Full version history from `v0.1.0` to `v1.2.0`.
+
+---
+
+## Building from Source
+
+**Prerequisites:** [Rust (stable)](https://rustup.rs/), [Node.js 20+](https://nodejs.org/), [pnpm](https://pnpm.io/), and Windows 10/11 (WebView2 Runtime is built into Windows 11 and auto-bootstrapped by the NSIS installer on Windows 10).
 
 ```powershell
+git clone https://github.com/theblaydrunner/trelli.git
+cd trelli
 pnpm install
-pnpm tauri dev
-```
 
-Build the optimized release binary & NSIS installer:
-```powershell
+# Run in development mode
+pnpm tauri dev
+
+# Run Rust unit tests & strict Clippy check
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+# Build release executable + NSIS installer
 pnpm tauri build
 ```
 
-## License
-[MIT](LICENSE)
+---
+
+## Contributing & License
+
+Issues, bug reports, and pull requests are warmly welcome! Please use the [GitHub Issue Templates](https://github.com/theblaydrunner/trelli/issues/new/choose).
+
+Released under the **[MIT License](LICENSE)** — 100% open source, zero telemetry, forever free.
