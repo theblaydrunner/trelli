@@ -2,6 +2,13 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.7] - 2026-12-15
+### Improved (RAM & Process Optimization — Verified via Argus)
+- **Renderer Process Consolidation (`--renderer-process-limit=10` + Disabled `SpareRendererForSitePerProcess` & `BackForwardCache`):** Stops Chromium from keeping idle spare renderers and navigated-away OAuth/login pages cached in memory, and consolidates cross-origin auth/captcha sub-frames (OOPIFs) instead of spawning 18+ renderer processes for 11 services.
+- **V8 Heap Spike Cap (`--js-flags=--max-old-space-size=512`):** Triggers incremental V8 garbage collection before heavy SPAs (WhatsApp, Teams, Proton Mail) can balloon to ~1 GiB during initial sync.
+- **Leaner GPU Shader Cache (`--gpu-program-cache-size-kb=16384`):** Reduces Chromium `gpu-process` virtual commit overhead across multi-service sessions.
+- **Periodic Gentle Background Working-Set Trim:** Automatically trims physical Working Set every 2 minutes while Trelli is minimized or hidden to the system tray (0% CPU) so background syncs don't leave RAM elevated.
+
 ## [1.2.6] - 2026-12-15
 ### Fixed
 - **Google Passkey Regional Redirect (`google.com.au`, `google.co.uk`, etc.):** Fixed Gmail & Google Messages bouncing post-Passkey `SetSID` cookie-sync redirects (`accounts.google.com.au`, `www.google.com.au`, `accounts.google.co.*`, `accounts.google.<cc>`) out to the external browser instead of completing sign-in seamlessly inside Trelli.

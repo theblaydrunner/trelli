@@ -41,7 +41,7 @@ fn configure_lean_webview2_env() {
     //    (~200-260 MB RAM savings via software compositing).
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").is_none() {
         let mut args = String::from(
-            "--disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability --disable-gpu-shader-disk-cache --no-first-run --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider",
+            "--disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=16384 --renderer-process-limit=10 --js-flags=--max-old-space-size=512 --no-first-run --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,SpareRendererForSitePerProcess,BackForwardCache",
         );
         if is_eco_mode_enabled() {
             args.push_str(" --disable-gpu --disable-gpu-compositing");
