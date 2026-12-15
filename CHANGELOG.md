@@ -2,6 +2,10 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.3] - 2026-12-15
+### Improved
+- **Visual Icon/Separator Drag Ghost & Glowing Drop Indicator:** Dragging a service, separator, or folder now clones the actual visual icon/separator line with a soft drop shadow (zero text pills), calculates exact before/after midpoint slots across every gap so separators drop smoothly between any two icons, and renders a glowing accent drop-slot bar with end-cap dots showing the exact landing spot.
+
 ## [1.2.2] - 2026-12-15
 ### Fixed
 - **Sidebar Drag-and-Drop Fixed on Windows WebView2:** Disabled Tauri v2's default OLE file-drop interceptor (`dragDropEnabled: false`) on the main shell window and replaced HTML5 `draggable` with silky pointer-based drag-and-drop (5px threshold, live floating ghost pill, drop indicator bar, folder drop-target glow, and drop-to-end support for Services, Separators, and Folders).

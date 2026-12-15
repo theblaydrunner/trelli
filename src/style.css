@@ -3140,16 +3140,75 @@ kbd {
   position: fixed;
   z-index: 9999;
   pointer-events: none;
-  transform: translate(-50%, -50%) scale(1.04);
-  padding: 5px 11px;
+  transform: translate(-50%, -50%) scale(1.08);
+  opacity: 0.9;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.42));
+}
+
+.rail-drag-ghost .service-pill-label,
+.rail-drag-ghost .unread-badge,
+.rail-drag-ghost .sleep-pill,
+.rail-drag-ghost .audio-mute-pill,
+.rail-drag-ghost .split-badge-pill,
+.rail-drag-ghost .rail-folder-count {
+  display: none !important;
+}
+
+.rail-drag-ghost.rail-separator {
+  width: 44px;
+  height: 14px;
+  background: transparent;
+}
+
+.rail-drag-ghost.rail-separator::after {
+  background: var(--accent);
+  height: 3px;
+  opacity: 1;
+}
+
+.rail-drop-indicator {
+  position: fixed;
+  z-index: 9998;
+  pointer-events: none;
   border-radius: 999px;
-  background: var(--glass-modal);
-  border: 1.5px solid var(--accent);
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 600;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-  white-space: nowrap;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent), 0 0 4px var(--accent-bright);
+  transition: top 0.05s ease-out, left 0.05s ease-out;
+}
+
+.rail-drop-indicator::before,
+.rail-drop-indicator::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  box-shadow: 0 0 6px var(--accent);
+}
+
+.rail-drop-indicator.horiz::before {
+  left: -3px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.rail-drop-indicator.horiz::after {
+  right: -3px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.rail-drop-indicator.vert::before {
+  top: -3px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.rail-drop-indicator.vert::after {
+  bottom: -3px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .rule-form {
