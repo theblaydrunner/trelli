@@ -81,6 +81,7 @@ pub fn collect_ram_stats() -> RamStats {
                 // without double-counting shared Chromium DLLs across child processes.
                 let mut pmc2 = PROCESS_MEMORY_COUNTERS_EX2::default();
                 let size2 = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+                pmc2.cb = size2;
                 if K32GetProcessMemoryInfo(handle, &mut pmc2 as *mut _ as *mut _, size2).as_bool() {
                     let priv_ws = pmc2.PrivateWorkingSetSize as u64;
                     let commit_b = pmc2.PrivateUsage as u64;
@@ -92,6 +93,7 @@ pub fn collect_ram_stats() -> RamStats {
                 } else {
                     let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
                     let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+                    pmc.cb = size;
                     if K32GetProcessMemoryInfo(handle, &mut pmc as *mut _ as *mut _, size).as_bool()
                     {
                         let ws_b = pmc.WorkingSetSize as u64;

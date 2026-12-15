@@ -257,6 +257,115 @@ const storagePathEl = document.getElementById("storage-path")!;
 const aboutVersionEl = document.getElementById("about-version")!;
 
 const contextMenuEl = document.getElementById("context-menu")!;
+const modalDialogEl = document.getElementById("modal-dialog")!;
+const dialogTitleEl = document.getElementById("dialog-modal-title")!;
+const dialogMsgEl = document.getElementById("dialog-modal-msg")!;
+const dialogInputEl = document.getElementById("dialog-modal-input") as HTMLInputElement;
+const dialogBtnOkEl = document.getElementById("dialog-btn-ok") as HTMLButtonElement;
+const dialogBtnCancelEl = document.getElementById("dialog-btn-cancel") as HTMLButtonElement;
+const dialogBtnXEl = document.getElementById("dialog-btn-x") as HTMLButtonElement;
+
+let activeDialogResolve: ((val: string | boolean | null) => void) | null = null;
+
+function openGlassDialog(opts: {
+  title: string;
+  message: string;
+  mode: "prompt" | "confirm" | "alert";
+  defaultValue?: string;
+  placeholder?: string;
+  okLabel?: string;
+  danger?: boolean;
+}): Promise<string | boolean | null> {
+  if (activeDialogResolve) {
+    activeDialogResolve(null);
+    activeDialogResolve = null;
+  }
+  const restoreSettingsAfter = !modalSettingsEl.classList.contains("hidden");
+  return new Promise((resolve) => {
+    activeDialogResolve = resolve;
+    dialogTitleEl.textContent = opts.title;
+    dialogMsgEl.textContent = opts.message;
+    dialogBtnOkEl.textContent = opts.okLabel ?? (opts.mode === "confirm" ? "Confirm" : "OK");
+    dialogBtnOkEl.className = opts.danger ? "danger-btn" : "primary-btn";
+    dialogBtnCancelEl.classList.toggle("hidden", opts.mode === "alert");
+
+    if (opts.mode === "prompt") {
+      dialogInputEl.classList.remove("hidden");
+      dialogInputEl.value = opts.defaultValue ?? "";
+      dialogInputEl.placeholder = opts.placeholder ?? "";
+    } else {
+      dialogInputEl.classList.add("hidden");
+      dialogInputEl.value = "";
+    }
+
+    const finish = async (result: string | boolean | null) => {
+      modalDialogEl.classList.add("hidden");
+      dialogBtnOkEl.onclick = null;
+      dialogBtnCancelEl.onclick = null;
+      dialogBtnXEl.onclick = null;
+      dialogInputEl.onkeydown = null;
+      modalDialogEl.onclick = null;
+      activeDialogResolve = null;
+      if (!restoreSettingsAfter && !anyOverlayOpen()) {
+        await setOverlayOpen(false);
+      }
+      resolve(result);
+    };
+
+    dialogBtnOkEl.onclick = () => {
+      void finish(opts.mode === "prompt" ? dialogInputEl.value : true);
+    };
+    dialogBtnCancelEl.onclick = () => {
+      void finish(opts.mode === "prompt" ? null : false);
+    };
+    dialogBtnXEl.onclick = () => {
+      void finish(opts.mode === "prompt" ? null : false);
+    };
+    modalDialogEl.onclick = (e) => {
+      if (e.target === modalDialogEl) {
+        void finish(opts.mode === "prompt" ? null : false);
+      }
+    };
+    dialogInputEl.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void finish(dialogInputEl.value);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        void finish(null);
+      }
+    };
+
+    modalDialogEl.classList.remove("hidden");
+    void setOverlayOpen(true).then(() => {
+      if (opts.mode === "prompt") {
+        dialogInputEl.focus();
+        dialogInputEl.select();
+      } else {
+        dialogBtnOkEl.focus();
+      }
+    });
+  });
+}
+
+async function uiPrompt(
+  title: string,
+  message: string,
+  defaultValue = "",
+  placeholder = ""
+): Promise<string | null> {
+  const res = await openGlassDialog({ title, message, mode: "prompt", defaultValue, placeholder, okLabel: "Save" });
+  return typeof res === "string" ? res : null;
+}
+
+async function uiConfirm(title: string, message: string, okLabel = "Confirm", danger = true): Promise<boolean> {
+  const res = await openGlassDialog({ title, message, mode: "confirm", okLabel, danger });
+  return res === true;
+}
+
+async function uiAlert(title: string, message: string): Promise<void> {
+  await openGlassDialog({ title, message, mode: "alert", okLabel: "OK" });
+}
 
 async function setOverlayOpen(open: boolean) {
   await invoke("set_overlay_open", { open });
@@ -278,6 +387,7 @@ function anyOverlayOpen(): boolean {
     !modalQuitEl.classList.contains("hidden") ||
     !modalRamEl.classList.contains("hidden") ||
     !modalQuickStartEl.classList.contains("hidden") ||
+    !modalDialogEl.classList.contains("hidden") ||
     !contextMenuEl.classList.contains("hidden")
   );
 }
@@ -291,6 +401,11 @@ async function closeAllOverlays() {
   modalQuitEl.classList.add("hidden");
   modalRamEl.classList.add("hidden");
   modalQuickStartEl.classList.add("hidden");
+  if (activeDialogResolve) {
+    activeDialogResolve(null);
+    activeDialogResolve = null;
+  }
+  modalDialogEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   editingServiceId = null;
   await setOverlayOpen(false);
@@ -401,7 +516,7 @@ function renderWorkspaceSwitcher() {
     });
     chip.addEventListener("contextmenu", async (e) => {
       e.preventDefault();
-      if (confirm(`Delete workspace preset "${preset.name}"?`)) {
+      if (await uiConfirm("Delete Workspace Preset", `Delete workspace preset "${preset.name}"?`, "Delete", true)) {
         state = await invoke<AppStateSnapshot>("delete_workspace_preset", { id: preset.id });
         renderSidebar();
       }
@@ -415,7 +530,13 @@ function renderWorkspaceSwitcher() {
   saveBtn.textContent = "+ Preset";
   saveBtn.title = "Save current group, active tab, split view & DND state as a named preset";
   saveBtn.addEventListener("click", async () => {
-    const name = prompt("Save current workspace as preset (e.g. Deep Focus, Work, Social):")?.trim();
+    const raw = await uiPrompt(
+      "Save Workspace Preset",
+      "Saves your current group filter, active tab, split view, and Do Not Disturb state:",
+      "",
+      "e.g. Deep Focus, Work, Social"
+    );
+    const name = raw?.trim();
     if (!name) return;
     try {
       state = await invoke<AppStateSnapshot>("save_workspace_preset", {
@@ -430,7 +551,7 @@ function renderWorkspaceSwitcher() {
       });
       renderSidebar();
     } catch (err) {
-      alert(String(err));
+      await uiAlert("Could not save preset", String(err));
     }
   });
   workspaceSwitcherEl.appendChild(saveBtn);
@@ -714,7 +835,7 @@ async function addRailSeparator() {
 }
 
 async function addRailFolder() {
-  const raw = prompt("New folder name (e.g. Work, AI, Social):", "Work");
+  const raw = await uiPrompt("New Sidebar Folder", "Choose a name for this folder:", "Work", "e.g. Work, AI, Social");
   const name = raw?.trim();
   if (!name) return;
   const items = getEffectiveRailItems();
@@ -1661,7 +1782,7 @@ async function openFolderContextMenu(
       label: "Rename folder…",
       onClick: async () => {
         await closeAllOverlays();
-        const raw = prompt("Rename folder:", folder.name);
+        const raw = await uiPrompt("Rename Folder", "Enter a new folder name:", folder.name);
         const name = raw?.trim();
         if (!name) return;
         const next = getEffectiveRailItems();
@@ -1826,7 +1947,7 @@ async function addCatalogService(svc: CatalogService) {
     modalAddEl.classList.add("hidden");
     renderSidebar();
   } catch (err) {
-    alert(`Failed to add service: ${String(err)}`);
+    await uiAlert("Failed to add service", String(err));
   }
 }
 
@@ -1858,7 +1979,12 @@ async function removeServiceById(id: string) {
   const svc = state.services.find((s) => s.id === id);
   if (
     state.settings.confirmBeforeRemove &&
-    !confirm(`Remove "${svc?.name ?? "this service"}" and its isolated local profile?`)
+    !(await uiConfirm(
+      "Remove Service",
+      `Remove "${svc?.name ?? "this service"}" and its isolated local profile?`,
+      "Remove",
+      true
+    ))
   ) {
     return;
   }
@@ -2137,7 +2263,7 @@ document.getElementById("btn-clear-cache")!.addEventListener("click", async () =
     storageCacheSummaryEl.textContent = `Cleared ${freed.toFixed(1)} MiB of cache! All logins preserved.`;
     setTimeout(() => void refreshStorageStats(), 1200);
   } catch (err) {
-    alert(`Failed to clear cache: ${String(err)}`);
+    await uiAlert("Failed to clear cache", String(err));
   }
 });
 
@@ -2152,7 +2278,7 @@ document.getElementById("btn-browse-dl-dir")!.addEventListener("click", async ()
       await saveSettingsPatch({ downloadDir: picked });
     }
   } catch (err) {
-    alert(`Could not open folder picker: ${String(err)}`);
+    await uiAlert("Folder picker error", String(err));
   }
 });
 setDownloadDirEl.addEventListener("change", () => {
@@ -2214,7 +2340,7 @@ customFormEl.addEventListener("submit", async (e) => {
     modalAddEl.classList.add("hidden");
     renderSidebar();
   } catch (err) {
-    alert(String(err));
+    await uiAlert("Error", String(err));
   }
 });
 
@@ -2347,7 +2473,7 @@ btnTestBadgeEl.addEventListener("click", async () => {
   try {
     await invoke("test_unread_badge");
   } catch (err) {
-    alert(String(err));
+    await uiAlert("Error", String(err));
   }
 });
 btnPause1hEl.addEventListener("click", async () => {
@@ -2461,9 +2587,9 @@ importBackupFileEl.addEventListener("change", async () => {
     state = await invoke<AppStateSnapshot>("import_config_json", { json: text });
     renderSidebar();
     renderSettingsModal();
-    alert("Backup restored successfully!");
+    await uiAlert("Backup Restored", "Configuration restored successfully! Existing local logins were preserved.");
   } catch (err) {
-    alert(`Restore failed: ${String(err)}`);
+    await uiAlert("Restore Failed", String(err));
   }
 });
 

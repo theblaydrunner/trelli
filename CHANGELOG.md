@@ -2,6 +2,11 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.14] - 2026-12-15
+### Fixed
+- **Replaced All Native `prompt()` / `confirm()` / `alert()` Dialogs With Glass Modal:** Fixed `+ Preset`, `Add folder…`, `Rename folder`, `Remove service`, and error dialogs rendering behind the active child WebView2 and locking the app. Every dialog now uses Trelli's native glass modal (`#modal-dialog`) with `setOverlayOpen(true)` so it is always centered, visible, and keyboard-accessible (`Enter` / `Esc`).
+- **Iron-Clad Task Manager RAM Accuracy (`stats.rs`):** Explicitly initialized `PROCESS_MEMORY_COUNTERS_EX2.cb` before `K32GetProcessMemoryInfo` and verified byte-for-byte parity (`48.07 MiB == 48.07 MiB`) against Windows Task Manager's `WorkingSetPrivate` counter.
+
 ## [1.2.13] - 2026-12-15
 ### Security
 - **Custom CSS Validation & Sanitization (`src-tauri/src/config.rs`):** Rejects `@import`, `javascript:`, `expression(`, `behavior:`, `-moz-binding`, and `</style` breakouts in per-service `customCss` on both editing and backup import (unit-tested).

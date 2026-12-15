@@ -1338,6 +1338,24 @@
       </div>
     </div>
 
+    <!-- Reusable In-App Glass Dialog (replaces native prompt/confirm/alert so child WebView2 never covers dialogs) -->
+    <div id="modal-dialog" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dialog-modal-title">
+      <div class="modal modal-medium" style="width:min(420px,92vw)">
+        <div class="modal-header">
+          <h2 id="dialog-modal-title">Trelli</h2>
+          <button id="dialog-btn-x" class="close-btn" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <p id="dialog-modal-msg" class="pane-intro"></p>
+          <input id="dialog-modal-input" class="text-input hidden" type="text" autocomplete="off" style="width:100%;margin-bottom:14px" />
+          <div class="modal-footer-split">
+            <button id="dialog-btn-cancel" class="ghost-btn">Cancel</button>
+            <button id="dialog-btn-ok" class="primary-btn">OK</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Dynamic Context-Aware Right-Click Menu -->
     <div id="context-menu" class="context-menu hidden" role="menu"></div>
 
