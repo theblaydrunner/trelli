@@ -220,7 +220,6 @@ const setTileShapeEl = document.getElementById("set-tile-shape")!;
 const setTrayStyleEl = document.getElementById("set-tray-style")!;
 const setGlassBlurEl = document.getElementById("set-glass-blur")!;
 const setActiveGlowEl = document.getElementById("set-active-glow") as HTMLInputElement;
-const setHorizLabelsEl = document.getElementById("set-horiz-labels") as HTMLInputElement;
 const setTitlebarPillEl = document.getElementById("set-titlebar-pill") as HTMLInputElement;
 const setIconGapEl = document.getElementById("set-icon-gap") as HTMLInputElement;
 const iconGapValEl = document.getElementById("icon-gap-val")!;
@@ -290,13 +289,14 @@ function applyChromeSettings() {
   document.documentElement.dataset.theme = state.settings.theme || "liquid-glass";
   document.documentElement.dataset.uiFont = state.settings.uiFont || "theme-default";
   document.documentElement.dataset.uiMode = state.settings.uiMode || "dark";
+  const showNames = !state.settings.miniMode && Boolean(state.settings.expandedSidebar);
   document.documentElement.dataset.mini = state.settings.miniMode ? "true" : "false";
-  document.documentElement.dataset.expandedSidebar = state.settings.expandedSidebar ? "true" : "false";
+  document.documentElement.dataset.expandedSidebar = showNames ? "true" : "false";
   document.documentElement.dataset.simpleSettings = state.settings.simpleSettings ? "true" : "false";
   document.documentElement.dataset.tileShape = state.settings.tileShape || "squircle";
   document.documentElement.dataset.glassBlur = state.settings.glassBlur || "full";
   document.documentElement.dataset.activeGlow = state.settings.showActiveGlow === false ? "false" : "true";
-  document.documentElement.dataset.horizLabels = state.settings.showHorizontalLabels ? "true" : "false";
+  document.documentElement.dataset.horizLabels = showNames ? "true" : "false";
   document.documentElement.style.setProperty("--icon-gap", `${state.settings.iconGap || 9}px`);
   const islandPct = state.settings.islandOffsetPct ?? 50;
   document.documentElement.style.setProperty("--island-offset", `${Math.max(0, Math.min(72, islandPct * 0.72))}%`);
@@ -1072,7 +1072,6 @@ function renderSettingsModal() {
     b.classList.toggle("active", b.dataset.mode === (state.settings.uiMode || "dark"));
   });
   setActiveGlowEl.checked = state.settings.showActiveGlow !== false;
-  setHorizLabelsEl.checked = Boolean(state.settings.showHorizontalLabels);
   setTitlebarPillEl.checked = state.settings.showTitlebarPill !== false;
   setIconGapEl.value = String(state.settings.iconGap || 9);
   iconGapValEl.textContent = `${Math.round(state.settings.iconGap || 9)}px`;
@@ -1801,9 +1800,11 @@ setSettingsModeEl.querySelectorAll("button").forEach((btn) => {
   });
 });
 setExpandedSidebarEl.addEventListener("change", () => {
+  const showNames = setExpandedSidebarEl.checked;
   void saveSettingsPatch({
-    expandedSidebar: setExpandedSidebarEl.checked,
-    miniMode: setExpandedSidebarEl.checked ? false : state.settings.miniMode,
+    expandedSidebar: showNames,
+    showHorizontalLabels: showNames,
+    miniMode: showNames ? false : state.settings.miniMode,
   });
 });
 setAddressBarEl.addEventListener("change", () => {
@@ -2182,13 +2183,15 @@ document.getElementById("btn-qs-done")!.addEventListener("click", async () => {
 });
 
 setMiniModeEl.addEventListener("change", () => {
-  void saveSettingsPatch({ miniMode: setMiniModeEl.checked });
+  const mini = setMiniModeEl.checked;
+  void saveSettingsPatch({
+    miniMode: mini,
+    expandedSidebar: mini ? false : state.settings.expandedSidebar,
+    showHorizontalLabels: mini ? false : state.settings.showHorizontalLabels,
+  });
 });
 setActiveGlowEl.addEventListener("change", () => {
   void saveSettingsPatch({ showActiveGlow: setActiveGlowEl.checked });
-});
-setHorizLabelsEl.addEventListener("change", () => {
-  void saveSettingsPatch({ showHorizontalLabels: setHorizLabelsEl.checked });
 });
 setTitlebarPillEl.addEventListener("change", () => {
   void saveSettingsPatch({ showTitlebarPill: setTitlebarPillEl.checked });

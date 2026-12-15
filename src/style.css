@@ -1348,8 +1348,8 @@ kbd {
 :root[data-layout="horizontal-bottom"] #sidebar {
   width: 100%;
   min-width: 100%;
-  height: calc(var(--icon-size) + 18px);
-  min-height: calc(var(--icon-size) + 18px);
+  height: max(42px, calc(var(--icon-size) + 18px));
+  min-height: max(42px, calc(var(--icon-size) + 18px));
   flex-direction: row;
   align-items: center;
   padding: 0 14px;
@@ -1373,7 +1373,7 @@ kbd {
   overflow-x: auto;
   overflow-y: visible;
   padding: 6px 4px;
-  gap: 8px;
+  gap: var(--icon-gap);
 }
 
 :root[data-layout="horizontal-bottom"] .service-list {
@@ -1385,7 +1385,13 @@ kbd {
   width: var(--icon-size);
   height: var(--icon-size);
   min-width: var(--icon-size);
-  border-radius: calc(var(--icon-size) * 0.28);
+  border-radius: var(--tile-radius, calc(var(--icon-size) * 0.28));
+}
+
+:root[data-layout="horizontal-top"] .glass-icon-btn,
+:root[data-layout="horizontal-bottom"] .glass-icon-btn {
+  width: clamp(28px, calc(var(--icon-size) * 0.88), 48px);
+  height: clamp(28px, calc(var(--icon-size) * 0.88), 48px);
 }
 
 :root[data-layout="horizontal-top"] .service-item::before,
@@ -1816,7 +1822,7 @@ kbd {
   height: 28px;
   min-width: 28px;
   min-height: 28px;
-  border-radius: 8px;
+  border-radius: var(--tile-radius, 8px);
 }
 
 :root[data-mini="true"] .service-item svg {
@@ -1932,32 +1938,43 @@ kbd {
 }
 
 /* ===== v0.8.0 Tile Shapes, Blur Modes, Dividers, Horizontal Labels & About ===== */
-:root[data-tile-shape="rounded"] .service-item {
-  border-radius: 9px;
+:root[data-tile-shape="squircle"] {
+  --tile-radius: calc(var(--icon-size) * 0.28);
 }
 
-:root[data-tile-shape="circle"] .service-item {
-  border-radius: 999px;
+:root[data-tile-shape="rounded"] {
+  --tile-radius: 9px;
 }
 
-:root[data-tile-shape="sharp"] .service-item {
-  border-radius: 4px;
+:root[data-tile-shape="circle"] {
+  --tile-radius: 999px;
+}
+
+:root[data-tile-shape="sharp"] {
+  --tile-radius: 4px;
+}
+
+:root[data-tile-shape] .service-item,
+:root[data-tile-shape] .rail-folder-tile {
+  border-radius: var(--tile-radius);
 }
 
 :root[data-glass-blur="off"] #sidebar,
 :root[data-glass-blur="off"] .titlebar,
 :root[data-glass-blur="off"] .modal,
-:root[data-glass-blur="off"] .empty-glass-card {
+:root[data-glass-blur="off"] .empty-glass-card,
+:root[data-glass-blur="off"] .context-menu,
+:root[data-glass-blur="off"] .address-bar {
   backdrop-filter: none !important;
 }
 
 :root[data-glass-blur="subtle"] #sidebar,
-:root[data-glass-blur="subtle"] .titlebar {
+:root[data-glass-blur="subtle"] .titlebar,
+:root[data-glass-blur="subtle"] .modal,
+:root[data-glass-blur="subtle"] .empty-glass-card,
+:root[data-glass-blur="subtle"] .context-menu,
+:root[data-glass-blur="subtle"] .address-bar {
   backdrop-filter: blur(8px) saturate(120%);
-}
-
-:root[data-active-glow="false"] .service-item.active {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .rail-divider {
@@ -1978,9 +1995,11 @@ kbd {
   margin: 0 3px;
 }
 
-/* Horizontal pill labels */
-:root[data-horiz-labels="true"][data-layout="horizontal-top"] .service-item,
-:root[data-horiz-labels="true"][data-layout="horizontal-bottom"] .service-item {
+/* Horizontal pill labels (strictly controlled by Show service names, never in Mini Mode) */
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-top"] .service-item,
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-bottom"] .service-item,
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-top"] .rail-folder-tile,
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-bottom"] .rail-folder-tile {
   width: auto;
   min-width: var(--icon-size);
   aspect-ratio: auto;
@@ -1990,8 +2009,10 @@ kbd {
   gap: 7px;
 }
 
-:root[data-horiz-labels="true"][data-layout="horizontal-top"] .service-item svg,
-:root[data-horiz-labels="true"][data-layout="horizontal-bottom"] .service-item svg {
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-top"] .service-item svg,
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-bottom"] .service-item svg,
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-top"] .rail-folder-tile svg,
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-bottom"] .rail-folder-tile svg {
   width: 17px;
   height: 17px;
 }
@@ -2006,8 +2027,8 @@ kbd {
   text-overflow: ellipsis;
 }
 
-:root[data-horiz-labels="true"][data-layout="horizontal-top"] .service-pill-label,
-:root[data-horiz-labels="true"][data-layout="horizontal-bottom"] .service-pill-label {
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-top"] .service-pill-label,
+:root[data-horiz-labels="true"]:not([data-mini="true"])[data-layout="horizontal-bottom"] .service-pill-label {
   display: inline;
 }
 
@@ -3254,4 +3275,11 @@ kbd {
   grid-template-columns: 1.1fr 1fr 1fr auto;
   gap: 6px;
   margin-top: 4px;
+}
+
+/* Global active-glow override — always wins over all icon packs and light/dark themes */
+:root[data-active-glow="false"] .service-item.active,
+:root[data-active-glow="false"] .rail-folder-tile.active {
+  box-shadow: none !important;
+  filter: none !important;
 }

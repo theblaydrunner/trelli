@@ -2,6 +2,15 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.11] - 2026-12-15
+### Fixed (Full Appearance & Layout Consistency Pass)
+- **Unified "Show service names" Toggle Across All 4 Layouts:** Replaced the split `Detailed Sidebar` / `Show names in Top/Bottom bar` toggles with one unified **Show service names** switch that consistently controls labels across Left Rail, Right Rail, Top Bar, and Bottom Dock (and cleanly disables when Mini Mode is turned on, and properly expands folder pills in Top/Bottom bars).
+- **Tile Shape (`Squircle`, `Rounded`, `Circle`, `Sharp`) Consistent Everywhere:** Unified `--tile-radius` so tile shapes now apply identically across Left, Right, Top, Bottom, Mini Mode, and Folders.
+- **Icon Spacing Slider in Top/Bottom Bars:** Replaced hardcoded `8px` gap in horizontal layouts with `var(--icon-gap)`.
+- **Action Button Scaling in Top/Bottom Bars:** Bottom action buttons (`+`, Reload, Theme, DND, Settings) now scale with `var(--icon-size)` in horizontal bars instead of being constrained by vertical `--sidebar-width`.
+- **Active Tile Glow Toggle Fixed Across All Icon Packs:** Turning **Active tile glow** off now reliably disables glow shadows even with `OG Brand HQ`, `Neon Glow`, `Vivid`, and Light Mode.
+- **Glass Blur Modes (`Off` / `Subtle` / `Full`):** Now apply consistently to context menus, modals, empty card, and the address bar as well as the sidebar and titlebar.
+
 ## [1.2.10] - 2026-12-15
 ### Fixed
 - **Exact Windows Task Manager RAM Parity (`PrivateWorkingSetSize`):** Replaced total `WorkingSetSize` (which double-counted shared `msedge.dll` pages across every Chromium child process) with native Win32 `PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize` — zero external tools, works natively on every Windows 10/11 PC, and matches Task Manager's Memory column to the exact megabyte.
