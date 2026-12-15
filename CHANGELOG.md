@@ -2,6 +2,10 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.2] - 2026-12-15
+### Fixed
+- **Sidebar Drag-and-Drop Fixed on Windows WebView2:** Disabled Tauri v2's default OLE file-drop interceptor (`dragDropEnabled: false`) on the main shell window and replaced HTML5 `draggable` with silky pointer-based drag-and-drop (5px threshold, live floating ghost pill, drop indicator bar, folder drop-target glow, and drop-to-end support for Services, Separators, and Folders).
+
 ## [1.2.1] - 2026-12-15
 ### Added
 - **Firefox Bookmarks-Style Draggable Separators & Folders:** Right-click anywhere on the sidebar → **Add separator** or **Add folder…** to create first-class draggable separators and collapsible folders directly on the rail.

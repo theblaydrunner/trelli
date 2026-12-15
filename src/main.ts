@@ -371,6 +371,107 @@ function isPausedNow(): boolean {
 }
 
 let draggedRail: { kind: "service" | "separator" | "folder"; id: string } | null = null;
+let suppressRailClickUntil = 0;
+
+function startRailPointerDrag(
+  e: MouseEvent,
+  item: { kind: "service" | "separator" | "folder"; id: string },
+  sourceEl: HTMLElement,
+  ghostLabel: string
+) {
+  if (e.button !== 0) return;
+  const startX = e.clientX;
+  const startY = e.clientY;
+  let active = false;
+  let ghost: HTMLDivElement | null = null;
+  let currentDrop: { mode: "before" | "into-folder" | "end"; kind?: string; id?: string } | null =
+    null;
+
+  const clearHighlights = () => {
+    serviceListEl.querySelectorAll(".drag-over, .drop-into-folder").forEach((el) => {
+      el.classList.remove("drag-over", "drop-into-folder");
+    });
+  };
+
+  const onMove = (ev: MouseEvent) => {
+    const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+    if (!active && dist < 5) return;
+
+    if (!active) {
+      active = true;
+      draggedRail = item;
+      sourceEl.classList.add("dragging");
+      document.body.style.cursor = "grabbing";
+      ghost = document.createElement("div");
+      ghost.className = "rail-drag-ghost";
+      ghost.textContent = ghostLabel;
+      document.body.appendChild(ghost);
+    }
+
+    if (ghost) {
+      ghost.style.left = `${ev.clientX}px`;
+      ghost.style.top = `${ev.clientY}px`;
+    }
+
+    clearHighlights();
+    currentDrop = null;
+
+    const hit = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+    const targetEl = hit?.closest<HTMLElement>("[data-rail-kind][data-rail-id]");
+    if (targetEl) {
+      const tKind = targetEl.dataset.railKind!;
+      const tId = targetEl.dataset.railId!;
+      if (tKind === item.kind && tId === item.id) return;
+
+      if (tKind === "folder" && item.kind === "service") {
+        targetEl.classList.add("drop-into-folder");
+        currentDrop = { mode: "into-folder", kind: tKind, id: tId };
+      } else {
+        targetEl.classList.add("drag-over");
+        currentDrop = { mode: "before", kind: tKind, id: tId };
+      }
+    } else if (hit && serviceListEl.contains(hit)) {
+      currentDrop = { mode: "end" };
+    }
+  };
+
+  const onUp = async () => {
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+    document.body.style.cursor = "";
+    clearHighlights();
+    if (ghost) {
+      ghost.remove();
+      ghost = null;
+    }
+    sourceEl.classList.remove("dragging");
+
+    if (!active) return;
+    suppressRailClickUntil = Date.now() + 250;
+    const drop = currentDrop;
+    const dragged = draggedRail;
+    draggedRail = null;
+
+    if (!dragged || !drop) return;
+    if (drop.mode === "into-folder" && drop.id && dragged.kind === "service") {
+      await moveServiceIntoFolder(dragged.id, drop.id);
+    } else if (drop.mode === "before" && drop.kind && drop.id) {
+      draggedRail = dragged;
+      await moveRailItemBefore(drop.kind, drop.id);
+      draggedRail = null;
+    } else if (drop.mode === "end") {
+      const items = getEffectiveRailItems();
+      const moved = extractDraggedItem(items, dragged);
+      if (moved) {
+        items.push(moved);
+        await saveRailItems(items);
+      }
+    }
+  };
+
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+}
 
 async function saveRailItems(next: RailItem[]) {
   state = await invoke<AppStateSnapshot>("update_rail_items", { railItems: next });
@@ -478,8 +579,9 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
     (svc.id === state.activeServiceId ? " active" : "") +
     (isSleeping ? " sleeping" : "");
   btn.style.setProperty("--svc-color", svc.iconColor);
-  btn.draggable = true;
   btn.dataset.id = svc.id;
+  btn.dataset.railKind = "service";
+  btn.dataset.railId = svc.id;
 
   const hint = state.settings.showShortcutHints && shortcutIdx >= 0 && shortcutIdx < 9 ? ` (Ctrl+${shortcutIdx + 1})` : "";
   const statusTag = isSleeping ? " [Sleeping — click to wake]" : svc.muted ? " [Muted]" : "";
@@ -503,7 +605,12 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
   btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${audioMuteHtml}${splitHtml}`;
 
   btn.addEventListener("click", () => {
+    if (Date.now() < suppressRailClickUntil) return;
     void switchService(svc.id);
+  });
+
+  btn.addEventListener("mousedown", (e) => {
+    startRailPointerDrag(e, { kind: "service", id: svc.id }, btn, svc.name);
   });
 
   btn.addEventListener("auxclick", (e) => {
@@ -521,38 +628,6 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
     e.preventDefault();
     e.stopPropagation();
     void openServiceContextMenu(svc, e.clientX, e.clientY);
-  });
-
-  btn.addEventListener("dragstart", (e) => {
-    draggedRail = { kind: "service", id: svc.id };
-    btn.classList.add("dragging");
-    e.dataTransfer?.setData("text/plain", svc.id);
-  });
-
-  btn.addEventListener("dragend", () => {
-    draggedRail = null;
-    btn.classList.remove("dragging");
-    serviceListEl.querySelectorAll(".drag-over, .drop-into-folder").forEach((el) => {
-      el.classList.remove("drag-over", "drop-into-folder");
-    });
-  });
-
-  btn.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    if (draggedRail && !(draggedRail.kind === "service" && draggedRail.id === svc.id)) {
-      btn.classList.add("drag-over");
-    }
-  });
-
-  btn.addEventListener("dragleave", () => {
-    btn.classList.remove("drag-over");
-  });
-
-  btn.addEventListener("drop", async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    btn.classList.remove("drag-over");
-    await moveRailItemBefore("service", svc.id);
   });
 
   return btn;
@@ -588,32 +663,11 @@ function renderSidebar() {
       if (activeWs) continue;
       const sep = document.createElement("div");
       sep.className = "rail-separator";
-      sep.draggable = true;
+      sep.dataset.railKind = "separator";
+      sep.dataset.railId = item.id;
       sep.title = "Separator — drag to reposition, right-click to remove";
-      sep.addEventListener("dragstart", (e) => {
-        draggedRail = { kind: "separator", id: item.id };
-        sep.classList.add("dragging");
-        e.dataTransfer?.setData("text/plain", item.id);
-      });
-      sep.addEventListener("dragend", () => {
-        draggedRail = null;
-        sep.classList.remove("dragging");
-        serviceListEl.querySelectorAll(".drag-over, .drop-into-folder").forEach((el) => {
-          el.classList.remove("drag-over", "drop-into-folder");
-        });
-      });
-      sep.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        if (draggedRail && !(draggedRail.kind === "separator" && draggedRail.id === item.id)) {
-          sep.classList.add("drag-over");
-        }
-      });
-      sep.addEventListener("dragleave", () => sep.classList.remove("drag-over"));
-      sep.addEventListener("drop", async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        sep.classList.remove("drag-over");
-        await moveRailItemBefore("separator", item.id);
+      sep.addEventListener("mousedown", (e) => {
+        startRailPointerDrag(e, { kind: "separator", id: item.id }, sep, "─── Separator");
       });
       sep.addEventListener("contextmenu", (e) => {
         e.preventDefault();
@@ -633,7 +687,8 @@ function renderSidebar() {
       const folderBtn = document.createElement("button");
       folderBtn.type = "button";
       folderBtn.className = "rail-folder-tile";
-      folderBtn.draggable = true;
+      folderBtn.dataset.railKind = "folder";
+      folderBtn.dataset.railId = item.id;
       folderBtn.title = `${item.name} (${folderSvcs.length} ${folderSvcs.length === 1 ? "app" : "apps"}) — click to ${item.collapsed ? "expand" : "collapse"}, drag apps onto folder`;
 
       const rolledUnread = folderSvcs.reduce((acc, s) => acc + (state.unreadCounts[s.id] || 0), 0);
@@ -651,6 +706,7 @@ function renderSidebar() {
       folderBtn.innerHTML = `${folderSvg}<span class="service-pill-label">${item.name}</span>${unreadHtml}${countHtml}`;
 
       folderBtn.addEventListener("click", async () => {
+        if (Date.now() < suppressRailClickUntil) return;
         const next = getEffectiveRailItems();
         const target = next.find((x) => x.kind === "folder" && x.id === item.id);
         if (target && target.kind === "folder") {
@@ -659,50 +715,14 @@ function renderSidebar() {
         }
       });
 
+      folderBtn.addEventListener("mousedown", (e) => {
+        startRailPointerDrag(e, { kind: "folder", id: item.id }, folderBtn, `📁 ${item.name}`);
+      });
+
       folderBtn.addEventListener("contextmenu", (e) => {
         e.preventDefault();
         e.stopPropagation();
         void openFolderContextMenu(item, e.clientX, e.clientY);
-      });
-
-      folderBtn.addEventListener("dragstart", (e) => {
-        draggedRail = { kind: "folder", id: item.id };
-        folderBtn.classList.add("dragging");
-        e.dataTransfer?.setData("text/plain", item.id);
-      });
-
-      folderBtn.addEventListener("dragend", () => {
-        draggedRail = null;
-        folderBtn.classList.remove("dragging");
-        serviceListEl.querySelectorAll(".drag-over, .drop-into-folder").forEach((el) => {
-          el.classList.remove("drag-over", "drop-into-folder");
-        });
-      });
-
-      folderBtn.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        if (!draggedRail) return;
-        if (draggedRail.kind === "service") {
-          folderBtn.classList.add("drop-into-folder");
-        } else if (!(draggedRail.kind === "folder" && draggedRail.id === item.id)) {
-          folderBtn.classList.add("drag-over");
-        }
-      });
-
-      folderBtn.addEventListener("dragleave", () => {
-        folderBtn.classList.remove("drop-into-folder", "drag-over");
-      });
-
-      folderBtn.addEventListener("drop", async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        folderBtn.classList.remove("drop-into-folder", "drag-over");
-        if (!draggedRail) return;
-        if (draggedRail.kind === "service") {
-          await moveServiceIntoFolder(draggedRail.id, item.id);
-        } else {
-          await moveRailItemBefore("folder", item.id);
-        }
       });
 
       wrap.appendChild(folderBtn);
