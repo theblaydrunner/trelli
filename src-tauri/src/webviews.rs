@@ -1,11 +1,13 @@
 use crate::adblock::AdBlocker;
 use crate::config::{service_data_dir, LinkRule, ServiceInstance};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use tauri::webview::{NewWindowResponse, WebviewBuilder, WebviewWindowBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl};
 use url::Url;
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct RuntimePolicies {
@@ -17,6 +19,7 @@ pub struct RuntimePolicies {
     pub preferred_mic_id: Arc<RwLock<Option<String>>>,
     pub preferred_cam_id: Arc<RwLock<Option<String>>>,
     pub preferred_speaker_id: Arc<RwLock<Option<String>>>,
+    pub desktop_notifications: Arc<RwLock<HashMap<String, bool>>>,
 }
 
 pub fn match_link_rule(url: &Url, rules: &[LinkRule]) -> Option<LinkRule> {
@@ -34,17 +37,42 @@ pub fn match_link_rule(url: &Url, rules: &[LinkRule]) -> Option<LinkRule> {
     None
 }
 
+fn spawn_clean_command(program: &str, args: &[&str]) -> bool {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args)
+        .env_remove("WEBVIEW2_USER_DATA_FOLDER")
+        .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().is_ok()
+}
+
+pub fn open_external_clean(url: &str) {
+    #[cfg(windows)]
+    {
+        if spawn_clean_command("cmd", &["/C", "start", "", url]) {
+            return;
+        }
+    }
+    let _ = tauri_plugin_opener::open_url(url, None::<&str>);
+}
+
 fn open_with_rule(url: &Url, rule: &LinkRule) {
     match rule.action.as_str() {
         "custom-app" => {
             if let Some(app_path) = rule.app_path.as_deref().filter(|s| !s.trim().is_empty()) {
-                let _ = tauri_plugin_opener::open_url(url.as_str(), Some(app_path.trim()));
-                return;
+                if spawn_clean_command(app_path.trim(), &[url.as_str()]) {
+                    return;
+                }
             }
-            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            open_external_clean(url.as_str());
         }
         _ => {
-            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            open_external_clean(url.as_str());
         }
     }
 }
@@ -62,26 +90,34 @@ pub fn service_label(service_id: &str) -> String {
     format!("svc-{service_id}")
 }
 
-fn service_init_script(
-    dark_mode: &str,
+struct InitScriptConfig<'a> {
+    dark_mode: &'a str,
     spellcheck: bool,
-    mic_id: Option<&str>,
-    cam_id: Option<&str>,
-    speaker_id: Option<&str>,
-    custom_css: Option<&str>,
+    mic_id: Option<&'a str>,
+    cam_id: Option<&'a str>,
+    speaker_id: Option<&'a str>,
+    custom_css: Option<&'a str>,
     desktop_notifications: bool,
-) -> String {
-    let force_dark = dark_mode == "force-dark";
-    let force_light = dark_mode == "force-light";
-    let mic_json = serde_json::to_string(&mic_id).unwrap_or_else(|_| "null".into());
-    let cam_json = serde_json::to_string(&cam_id).unwrap_or_else(|_| "null".into());
-    let spk_json = serde_json::to_string(&speaker_id).unwrap_or_else(|_| "null".into());
-    let css_json = serde_json::to_string(&custom_css.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+    notif_nonce: &'a str,
+}
+
+fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
+    let mode_json = serde_json::to_string(cfg.dark_mode).unwrap_or_else(|_| "\"system\"".into());
+    let mic_json = serde_json::to_string(&cfg.mic_id).unwrap_or_else(|_| "null".into());
+    let cam_json = serde_json::to_string(&cfg.cam_id).unwrap_or_else(|_| "null".into());
+    let spk_json = serde_json::to_string(&cfg.speaker_id).unwrap_or_else(|_| "null".into());
+    let css_json =
+        serde_json::to_string(cfg.custom_css.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+    let nonce_json = serde_json::to_string(cfg.notif_nonce).unwrap_or_else(|_| "\"\"".into());
+    let spellcheck = cfg.spellcheck;
+    let desktop_notifications = cfg.desktop_notifications;
     format!(
         r#"(function() {{
   const STYLE_ID = 'trelli-force-dark-style';
   const LIGHT_STYLE_ID = 'trelli-force-light-style';
+  const SCHEME_STYLE_ID = 'trelli-color-scheme-style';
   const CUSTOM_CSS_ID = 'trelli-custom-user-css';
+  const NOTIF_TOKEN = '__trelli_notif_click__:' + {nonce_json};
   const CSS = `
     html {{
       filter: invert(0.92) hue-rotate(180deg) !important;
@@ -101,6 +137,61 @@ fn service_init_script(
       filter: invert(1) hue-rotate(180deg) !important;
     }}
   `;
+  let activeThemeMode = {mode_json};
+  if (typeof window.matchMedia === 'function') {{
+    const origMM = window.matchMedia.bind(window);
+    window.matchMedia = function(query) {{
+      const mql = origMM(query);
+      if (typeof query === 'string' && query.includes('prefers-color-scheme')) {{
+        const wantDark = activeThemeMode === 'native-dark' || activeThemeMode === 'force-dark';
+        const wantLight = activeThemeMode === 'native-light' || activeThemeMode === 'force-light';
+        if (wantDark || wantLight) {{
+          const matchesDark = query.includes('dark') ? wantDark : wantLight;
+          return new Proxy(mql, {{
+            get(target, prop) {{
+              if (prop === 'matches') return matchesDark;
+              const val = target[prop];
+              return typeof val === 'function' ? val.bind(target) : val;
+            }}
+          }});
+        }}
+      }}
+      return mql;
+    }};
+  }}
+  function isPageCurrentlyDark() {{
+    try {{
+      const targets = [document.body, document.documentElement];
+      for (const node of targets) {{
+        if (!node) continue;
+        const bg = getComputedStyle(node).backgroundColor;
+        const m = bg && bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+        if (!m) continue;
+        const alpha = m[4] !== undefined ? parseFloat(m[4]) : 1;
+        if (alpha < 0.2) continue;
+        const lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+        return lum < 0.45;
+      }}
+    }} catch (_) {{}}
+    return false;
+  }}
+  window.__trelliSetColorScheme = function(mode) {{
+    activeThemeMode = mode || 'system';
+    let el = document.getElementById(SCHEME_STYLE_ID);
+    const scheme =
+      mode === 'native-dark' || mode === 'force-dark' ? 'dark' :
+      mode === 'native-light' || mode === 'force-light' ? 'light' : '';
+    if (scheme) {{
+      if (!el) {{
+        el = document.createElement('style');
+        el.id = SCHEME_STYLE_ID;
+        (document.head || document.documentElement).appendChild(el);
+      }}
+      el.textContent = `:root {{ color-scheme: ${{scheme}} !important; }}`;
+    }} else if (el) {{
+      el.remove();
+    }}
+  }};
   window.__trelliSetForceDark = function(on) {{
     let el = document.getElementById(STYLE_ID);
     if (on) {{
@@ -121,6 +212,11 @@ fn service_init_script(
     if (on) {{
       const darkEl = document.getElementById(STYLE_ID);
       if (darkEl) darkEl.remove();
+      // Only invert pages that are actually dark so light sites never turn dark!
+      if (!isPageCurrentlyDark()) {{
+        if (el) el.remove();
+        return;
+      }}
       if (!el) {{
         el = document.createElement('style');
         el.id = LIGHT_STYLE_ID;
@@ -205,7 +301,7 @@ fn service_init_script(
       try {{
         n.addEventListener('click', function() {{
           if (window.chrome && window.chrome.webview) {{
-            window.chrome.webview.postMessage('__trelli_notif_click__');
+            window.chrome.webview.postMessage(NOTIF_TOKEN);
           }}
         }});
       }} catch (_) {{}}
@@ -226,8 +322,12 @@ fn service_init_script(
     try {{ window.Notification = TrelliNotification; }} catch (_) {{}}
   }}
   const applyInitial = () => {{
-    if ({force_dark}) window.__trelliSetForceDark(true);
-    if ({force_light}) window.__trelliSetForceLight(true);
+    window.__trelliSetColorScheme(activeThemeMode);
+    if (activeThemeMode === 'force-dark') window.__trelliSetForceDark(true);
+    if (activeThemeMode === 'force-light') {{
+      window.__trelliSetForceLight(true);
+      window.addEventListener('load', () => window.__trelliSetForceLight(true), {{ once: true }});
+    }}
     window.__trelliSetCustomCss({css_json});
     window.__trelliSetSpellcheck({spellcheck});
   }};
@@ -299,8 +399,11 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
         return true;
     }
 
-    // Any regional Google auth host (e.g. accounts.google.com.au) is always an OAuth/Passkey flow
-    if lower.starts_with("accounts.google.") || lower.starts_with("myaccount.google.") {
+    // Any regional Google auth host (e.g. accounts.google.com.au) is always an OAuth/Passkey flow,
+    // strictly validated against is_google_domain so spoofed hosts like accounts.google.attacker.com are rejected.
+    if (lower.starts_with("accounts.") || lower.starts_with("myaccount."))
+        && is_google_domain(&lower)
+    {
         return true;
     }
 
@@ -601,15 +704,20 @@ fn apply_webview_audio_mute(webview: &tauri::Webview, muted: bool) {
 #[cfg(not(windows))]
 fn apply_webview_audio_mute(_webview: &tauri::Webview, _muted: bool) {}
 
+struct NativeHookConfig {
+    service_id: String,
+    dark_mode: String,
+    audio_muted: bool,
+    isolated_profile: bool,
+    notif_nonce: String,
+}
+
 #[cfg(windows)]
 fn attach_native_hooks(
     webview: &tauri::Webview,
     app: AppHandle,
-    service_id: String,
     policies: RuntimePolicies,
-    dark_mode: String,
-    audio_muted: bool,
-    desktop_notifications: bool,
+    cfg: NativeHookConfig,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_13, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
@@ -690,15 +798,21 @@ fn attach_native_hooks(
         let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
 
         if let Ok(core) = controller.CoreWebView2() {
-            // 2. Native WebView2 Preferred Color Scheme (prefers-color-scheme: light / dark / auto)
-            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
-                if let Ok(profile) = core13.Profile() {
-                    let scheme = match dark_mode.as_str() {
-                        "native-dark" | "force-dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
-                        "native-light" | "force-light" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
-                        _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
-                    };
-                    let _ = profile.SetPreferredColorScheme(scheme);
+            // 2. Native WebView2 Preferred Color Scheme — ONLY set on isolated profiles so
+            //    per-service changes never overwrite the shared profile for other services!
+            //    Shared-profile services use per-webview CSS color-scheme + matchMedia shim.
+            if cfg.isolated_profile {
+                if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                    if let Ok(profile) = core13.Profile() {
+                        let scheme = match cfg.dark_mode.as_str() {
+                            "native-dark" | "force-dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+                            "native-light" | "force-light" => {
+                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+                            }
+                            _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+                        };
+                        let _ = profile.SetPreferredColorScheme(scheme);
+                    }
                 }
             }
 
@@ -739,7 +853,7 @@ fn attach_native_hooks(
             // 4. Event-Driven Unread Badge Detection via DocumentTitleChanged (0% polling)
             let mut title_token = 0i64;
             let title_app = app.clone();
-            let title_svc_id = service_id.clone();
+            let title_svc_id = cfg.service_id.clone();
             let title_handler =
                 DocumentTitleChangedEventHandler::create(Box::new(move |sender, _args| {
                     if let Some(wv_core) = sender {
@@ -754,8 +868,10 @@ fn attach_native_hooks(
                 }));
             let _ = core.add_DocumentTitleChanged(&title_handler, &mut title_token);
 
-            // 5. Mic, Camera, Clipboard & Per-Service Native Windows Notifications Permissions
+            // 5. Mic, Camera, Clipboard & Live Per-Service Native Windows Notifications Permissions
             let allow_media_calls = policies.allow_media_calls.clone();
+            let notif_map = policies.desktop_notifications.clone();
+            let perm_svc_id = cfg.service_id.clone();
             let mut perm_token = 0i64;
             let perm_handler =
                 PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
@@ -765,7 +881,12 @@ fn attach_native_hooks(
                     let mut kind = Default::default();
                     if args.PermissionKind(&mut kind).is_ok() {
                         if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
-                            let state = if desktop_notifications {
+                            let allowed = notif_map
+                                .read()
+                                .ok()
+                                .and_then(|m| m.get(&perm_svc_id).copied())
+                                .unwrap_or(true);
+                            let state = if allowed {
                                 COREWEBVIEW2_PERMISSION_STATE_ALLOW
                             } else {
                                 COREWEBVIEW2_PERMISSION_STATE_DENY
@@ -822,7 +943,7 @@ fn attach_native_hooks(
             }
 
             // 7. Per-Tab Audio Mute (ICoreWebView2_8::SetIsMuted)
-            if audio_muted {
+            if cfg.audio_muted {
                 if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
                     let _ = core8.SetIsMuted(true);
                 }
@@ -831,7 +952,7 @@ fn attach_native_hooks(
             // 8. Live Address Bar URL sync (SourceChanged)
             let mut src_token = 0i64;
             let src_app = app.clone();
-            let src_svc_id = service_id.clone();
+            let src_svc_id = cfg.service_id.clone();
             let src_handler =
                 SourceChangedEventHandler::create(Box::new(move |sender, _args| {
                     if let Some(wv_core) = sender {
@@ -849,16 +970,18 @@ fn attach_native_hooks(
             let _ = core.add_SourceChanged(&src_handler, &mut src_token);
 
             // 9. Clicking a native Windows notification restores Trelli & jumps to that service/chat
+            //    (authenticated with per-webview closure nonce so arbitrary page scripts cannot spoof it)
             let mut msg_token = 0i64;
             let msg_app = app.clone();
-            let msg_svc_id = service_id;
+            let msg_svc_id = cfg.service_id;
+            let expected_token = format!("__trelli_notif_click__:{}", cfg.notif_nonce);
             let msg_handler =
                 WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
                     if let Some(args) = args {
                         let mut ptr = PWSTR::null();
                         if args.TryGetWebMessageAsString(&mut ptr).is_ok() {
                             let msg = take_pwstr(ptr);
-                            if msg == "__trelli_notif_click__" {
+                            if msg == expected_token {
                                 crate::focus_service_from_notification(&msg_app, &msg_svc_id);
                             }
                         }
@@ -874,11 +997,8 @@ fn attach_native_hooks(
 fn attach_native_hooks(
     _webview: &tauri::Webview,
     _app: AppHandle,
-    _service_id: String,
     _policies: RuntimePolicies,
-    _dark_mode: String,
-    _audio_muted: bool,
-    _desktop_notifications: bool,
+    _cfg: NativeHookConfig,
 ) {
 }
 
@@ -928,15 +1048,17 @@ pub fn ensure_service_webview(
         .read()
         .ok()
         .and_then(|g| g.clone());
-    let init_script = service_init_script(
-        &service.dark_mode,
-        policies.spellcheck_enabled.load(Ordering::Relaxed),
-        mic_pref.as_deref(),
-        cam_pref.as_deref(),
-        spk_pref.as_deref(),
-        service.custom_css.as_deref(),
-        service.desktop_notifications && !service.muted,
-    );
+    let notif_nonce = Uuid::new_v4().to_string();
+    let init_script = service_init_script(&InitScriptConfig {
+        dark_mode: &service.dark_mode,
+        spellcheck: policies.spellcheck_enabled.load(Ordering::Relaxed),
+        mic_id: mic_pref.as_deref(),
+        cam_id: cam_pref.as_deref(),
+        speaker_id: spk_pref.as_deref(),
+        custom_css: service.custom_css.as_deref(),
+        desktop_notifications: service.desktop_notifications && !service.muted,
+        notif_nonce: &notif_nonce,
+    });
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
@@ -955,7 +1077,7 @@ pub fn ensure_service_webview(
             if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
                 true
             } else {
-                let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+                open_external_clean(url.as_str());
                 false
             }
         })
@@ -979,13 +1101,13 @@ pub fn ensure_service_webview(
                     .map(|h| {
                         let l = h.to_ascii_lowercase();
                         let p = url.path().to_ascii_lowercase();
-                        l.starts_with("accounts.google.")
-                            || l.contains("login.microsoftonline.com")
-                            || l.contains("login.microsoft.com")
-                            || l.contains("login.live.com")
-                            || l.contains("appleid.apple.com")
-                            || l.contains("auth.openai.com")
-                            || (popup_base == "messenger.com" && l.ends_with("facebook.com"))
+                        (l.starts_with("accounts.") && is_google_domain(&l))
+                            || host_matches(&l, "login.microsoftonline.com")
+                            || host_matches(&l, "login.microsoft.com")
+                            || host_matches(&l, "login.live.com")
+                            || host_matches(&l, "appleid.apple.com")
+                            || host_matches(&l, "auth.openai.com")
+                            || (popup_base == "messenger.com" && host_matches(&l, "facebook.com"))
                             || p.contains("call")
                             || p.contains("groupcall")
                     })
@@ -1004,7 +1126,7 @@ pub fn ensure_service_webview(
             if !open_external_in_browser {
                 NewWindowResponse::Allow
             } else {
-                let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+                open_external_clean(url.as_str());
                 NewWindowResponse::Deny
             }
         });
@@ -1017,11 +1139,14 @@ pub fn ensure_service_webview(
     attach_native_hooks(
         &webview,
         app.clone(),
-        service.id.clone(),
         policies.clone(),
-        service.dark_mode.clone(),
-        service.audio_muted,
-        service.desktop_notifications && !service.muted,
+        NativeHookConfig {
+            service_id: service.id.clone(),
+            dark_mode: service.dark_mode.clone(),
+            audio_muted: service.audio_muted,
+            isolated_profile: service.isolated_profile,
+            notif_nonce,
+        },
     );
 
     apply_memory_target(&webview, !visible);
@@ -1084,13 +1209,21 @@ pub fn set_all_memory_target_low(app: &AppHandle, services: &[ServiceInstance], 
     }
 }
 
-pub fn apply_service_dark_mode(app: &AppHandle, service_id: &str, dark_mode: &str) {
+pub fn apply_service_dark_mode(
+    app: &AppHandle,
+    service_id: &str,
+    dark_mode: &str,
+    isolated_profile: bool,
+) {
     if let Some(wv) = app.get_webview(&service_label(service_id)) {
-        apply_preferred_color_scheme(&wv, dark_mode);
+        if isolated_profile {
+            apply_preferred_color_scheme(&wv, dark_mode);
+        }
+        let mode_json = serde_json::to_string(dark_mode).unwrap_or_else(|_| "\"system\"".into());
         let force_dark = dark_mode == "force-dark";
         let force_light = dark_mode == "force-light";
         let _ = wv.eval(format!(
-            "window.__trelliSetForceDark && window.__trelliSetForceDark({force_dark}); window.__trelliSetForceLight && window.__trelliSetForceLight({force_light});"
+            "window.__trelliSetColorScheme && window.__trelliSetColorScheme({mode_json}); window.__trelliSetForceDark && window.__trelliSetForceDark({force_dark}); window.__trelliSetForceLight && window.__trelliSetForceLight({force_light});"
         ));
     }
 }
@@ -1388,6 +1521,13 @@ mod tests {
         let external = Url::parse("https://news.ycombinator.com/item?id=1").unwrap();
         assert!(!should_keep_in_webview(&external, "whatsapp.com"));
         assert!(!should_keep_in_webview(&external, "live.com"));
+
+        // Security: spoofed lookalike Google auth domains MUST NOT stay in-webview!
+        let spoofed = Url::parse("https://accounts.google.attacker.com/login").unwrap();
+        assert!(!should_keep_in_webview(&spoofed, "google.com"));
+        assert!(!should_keep_in_webview(&spoofed, "whatsapp.com"));
+        let spoofed2 = Url::parse("https://myaccount.google.evil.org/phish").unwrap();
+        assert!(!should_keep_in_webview(&spoofed2, "google.com"));
     }
 
     #[test]

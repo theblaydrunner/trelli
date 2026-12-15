@@ -488,6 +488,9 @@ async fn add_service(
             custom_css: None,
         };
         inner.last_active.insert(service.id.clone(), Instant::now());
+        if let Ok(mut map) = inner.policies.desktop_notifications.write() {
+            map.insert(service.id.clone(), service.desktop_notifications && !service.muted);
+        }
         inner.config.services.push(service.clone());
         inner.config.reconcile_rail_items();
         inner.config.active_service_id = Some(service.id.clone());
@@ -746,7 +749,7 @@ async fn update_service(
         return Err("Name cannot be empty".into());
     }
 
-    let (zoom_to_apply, dark_mode_to_apply, custom_css_to_apply, allow_notif, snapshot) = {
+    let (zoom_to_apply, dark_mode_to_apply, isolated_profile, custom_css_to_apply, allow_notif, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         let globally_silenced = inner.is_globally_silenced();
         let svc = inner
@@ -797,14 +800,18 @@ async fn update_service(
         }
         let z = svc.zoom_factor;
         let dm = svc.dark_mode.clone();
+        let iso = svc.isolated_profile;
         let css = svc.custom_css.clone();
         let allow_n = svc.desktop_notifications && !svc.muted && !globally_silenced;
+        if let Ok(mut map) = inner.policies.desktop_notifications.write() {
+            map.insert(payload.id.clone(), allow_n);
+        }
         save_config(&app, &inner.config)?;
-        (z, dm, css, allow_n, inner.snapshot(&app))
+        (z, dm, iso, css, allow_n, inner.snapshot(&app))
     };
 
     let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
-    webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply);
+    webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply, isolated_profile);
     webviews::apply_service_custom_css(&app, &payload.id, custom_css_to_apply.as_deref());
     webviews::apply_service_desktop_notifications(&app, &payload.id, allow_notif);
     refresh_tray_and_badges(&app);
@@ -1235,8 +1242,8 @@ fn open_data_folder(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
-    tauri_plugin_opener::open_url(url, None::<&str>)
-        .map_err(|e| format!("Failed to open URL: {e}"))
+    webviews::open_external_clean(&url);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1418,7 +1425,11 @@ async fn jump_next_unread(
                 .unwrap_or(0);
             (0..svcs.len())
                 .map(|offset| &svcs[(start + offset) % svcs.len()])
-                .find(|s| *inner.unread_counts.get(&s.id).unwrap_or(&0) > 0)
+                .find(|s| {
+                    !s.hide_badge
+                        && !s.muted
+                        && *inner.unread_counts.get(&s.id).unwrap_or(&0) > 0
+                })
                 .map(|s| s.id.clone())
         }
     };
@@ -1509,6 +1520,13 @@ pub fn run() {
             let start_minimized = config.settings.start_minimized
                 || std::env::args().any(|a| a == "--minimized");
             let lazy_startup = config.settings.lazy_startup;
+            let mut notif_map = HashMap::new();
+            for s in &services {
+                notif_map.insert(
+                    s.id.clone(),
+                    s.desktop_notifications && !s.muted && !config.settings.global_mute,
+                );
+            }
             let policies = RuntimePolicies {
                 adblocker: AdBlocker::new(config.settings.adblock_enabled),
                 allow_media_calls: Arc::new(AtomicBool::new(config.settings.allow_media_calls)),
@@ -1520,6 +1538,7 @@ pub fn run() {
                 preferred_speaker_id: Arc::new(RwLock::new(
                     config.settings.preferred_speaker_id.clone(),
                 )),
+                desktop_notifications: Arc::new(RwLock::new(notif_map)),
             };
             let layout = LayoutMetrics {
                 sidebar_width: config.effective_sidebar_width(),
@@ -1670,11 +1689,13 @@ pub fn run() {
                 }
 
                 let evt_handle = handle.clone();
+                let save_seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                         let state = evt_handle.state::<AppState>();
-                        let (svcs, active_id, split_id, metrics) = {
+                        let (svcs, active_id, split_id, metrics, should_save) = {
                             let mut inner = state.inner.lock().expect("state lock poisoned");
+                            let mut dirty = false;
                             if let Some(w) = evt_handle.get_window("main") {
                                 let is_min = w.is_minimized().unwrap_or(false);
                                 let is_max = w.is_maximized().unwrap_or(false);
@@ -1692,7 +1713,7 @@ pub fn run() {
                                             inner.config.settings.window_h = Some(sz.height);
                                         }
                                     }
-                                    let _ = save_config(&evt_handle, &inner.config);
+                                    dirty = true;
                                 }
                             }
                             (
@@ -1700,8 +1721,22 @@ pub fn run() {
                                 inner.config.active_service_id.clone(),
                                 inner.config.settings.split_service_id.clone(),
                                 inner.layout(),
+                                dirty,
                             )
                         };
+                        if should_save {
+                            let seq = save_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                            let seq_ref = save_seq.clone();
+                            let h = evt_handle.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(500));
+                                if seq_ref.load(Ordering::SeqCst) == seq {
+                                    let st = h.state::<AppState>();
+                                    let cfg = st.inner.lock().expect("state lock poisoned").config.clone();
+                                    let _ = save_config(&h, &cfg);
+                                }
+                            });
+                        }
                         webviews::resize_all(
                             &evt_handle,
                             &svcs,
@@ -1746,23 +1781,10 @@ pub fn run() {
             }
 
             // Lightweight idle auto-sleep reaper (5s resolution for seconds-accurate timers, 0% CPU)
-            // + gentle 2-minute background Working-Set trim while minimized/hidden to tray.
             let reaper_handle = handle.clone();
-            std::thread::spawn(move || {
-                let mut tick: u32 = 0;
-                loop {
-                    std::thread::sleep(Duration::from_secs(5));
-                    tick = tick.wrapping_add(1);
-                    if tick.is_multiple_of(24) {
-                        let is_hidden_or_min = reaper_handle
-                            .get_window("main")
-                            .map(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
-                            .unwrap_or(false);
-                        if is_hidden_or_min {
-                            stats::trim_process_tree_memory();
-                        }
-                    }
-                    let to_sleep: Vec<String> = {
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let to_sleep: Vec<String> = {
                     let state = reaper_handle.state::<AppState>();
                     let inner = state.inner.lock().expect("state lock poisoned");
                     let now = Instant::now();
@@ -1818,7 +1840,6 @@ pub fn run() {
                         schedule_memory_trim();
                         refresh_tray_and_badges(&reaper_handle);
                     }
-                }
                 }
             });
 

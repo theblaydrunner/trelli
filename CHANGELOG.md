@@ -2,6 +2,20 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.12] - 2026-12-15
+### Fixed (Adversarial Security, Stability & Accuracy Hardening)
+- **Security — Strict Google Auth Domain Validation:** Fixed prefix-only `accounts.google.` check that could have matched lookalike domains like `accounts.google.attacker.com`; now strictly validated against `is_google_domain` with unit tests.
+- **Security — Authenticated Notification Click Bridge:** Hardened the WebView2 notification-click focus bridge with a per-webview secret closure nonce so arbitrary page scripts cannot spoof window-focus/tab-switch events.
+- **No More Cross-Service Theme Leakage:** Per-service `Native Light` / `Native Dark` themes now use per-webview CSS `color-scheme` + `matchMedia` shims instead of overwriting `ICoreWebView2Profile::SetPreferredColorScheme` on the shared profile (isolated profiles still set native profile scheme).
+- **Smart "Force Light" Detection:** `Force Light` now inspects computed page luminance before inverting so already-light websites are never inverted into dark.
+- **Live-Verified `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` Fix:** Fixed env var typo (`_ARGS` → `_ARGUMENTS`) so Chromium lean flags (`--renderer-process-limit=10`, `--gpu-program-cache-size-kb=16384`, `SpareRendererForSitePerProcess`, `BackForwardCache`, and Eco Mode's `--disable-gpu`) now actually take effect in `msedgewebview2.exe` (verified live on running process: `-1` spare renderer, `-55 MB` Private WS, `-92 MB` commit on boot).
+- **Removed Hard 512 MB V8 Heap Crash Cap:** Removed `--js-flags=--max-old-space-size=512` so heavy mailboxes/SPAs cannot hit an "Aw, Snap" OOM crash.
+- **No WebView2 Env Leakage to External Apps:** Stripped `WEBVIEW2_USER_DATA_FOLDER` and `WEBVIEW2_ADDITIONAL_BROWSER_ARGS` when launching external browsers or custom link-rule apps so other WebView2 apps never inherit Trelli's profile.
+- **Debounced Window Move/Resize Persistence:** Debounced `config.json` writes by 500ms after dragging stops instead of writing on every pixel move.
+- **Removed Periodic 2-Minute Background Page-Out:** Stopped forcing `K32EmptyWorkingSet` every 2 minutes while minimized so live chat apps stay snappy when messages arrive.
+- **Live Per-Service `PermissionRequested` Sync:** `PermissionRequested` now reads the live `desktop_notifications` policy map immediately without requiring a restart.
+- **`Ctrl+U` & Teams Migration:** `Ctrl+U` (`jump_next_unread`) now skips hidden-badge and muted services, and Teams URL migration handles paths like `teams.microsoft.com/v2/`.
+
 ## [1.2.11] - 2026-12-15
 ### Fixed (Full Appearance & Layout Consistency Pass)
 - **Unified "Show service names" Toggle Across All 4 Layouts:** Replaced the split `Detailed Sidebar` / `Show names in Top/Bottom bar` toggles with one unified **Show service names** switch that consistently controls labels across Left Rail, Right Rail, Top Bar, and Bottom Dock (and cleanly disables when Mini Mode is turned on, and properly expands folder pills in Top/Bottom bars).

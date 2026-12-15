@@ -516,13 +516,23 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         return AppConfig::default();
     };
     let mut cfg: AppConfig = serde_json::from_str(&contents).unwrap_or_default();
-    for svc in &mut cfg.services {
-        if svc.url.trim_end_matches('/').eq_ignore_ascii_case("https://teams.microsoft.com") {
-            svc.url = "https://teams.cloud.microsoft".to_string();
-        }
-    }
+    migrate_service_urls(&mut cfg.services);
     cfg.reconcile_rail_items();
     cfg
+}
+
+pub fn migrate_service_urls(services: &mut [ServiceInstance]) {
+    for svc in services {
+        if let Ok(parsed) = url::Url::parse(&svc.url) {
+            if parsed
+                .host_str()
+                .map(|h| h.eq_ignore_ascii_case("teams.microsoft.com"))
+                .unwrap_or(false)
+            {
+                svc.url = "https://teams.cloud.microsoft".to_string();
+            }
+        }
+    }
 }
 
 pub fn save_config(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
@@ -638,6 +648,12 @@ mod tests {
         assert_eq!(resolved_profile_folder(&svc), "shared");
         svc.isolated_profile = true;
         assert_eq!(resolved_profile_folder(&svc), "svc-123");
+
+        // Teams URL migration handles both bare root and paths like /v2/
+        svc.url = "https://teams.microsoft.com/v2/".into();
+        let mut list = vec![svc];
+        migrate_service_urls(&mut list);
+        assert_eq!(list[0].url, "https://teams.cloud.microsoft");
     }
 
     #[test]
