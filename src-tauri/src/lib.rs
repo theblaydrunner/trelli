@@ -7,7 +7,7 @@ mod webviews;
 use adblock::AdBlocker;
 use config::{
     data_root, load_config, profile_dir, save_config, sync_windows_startup, AppConfig, AppSettings,
-    ServiceInstance,
+    RailItem, ServiceInstance,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +44,7 @@ struct AppState {
 struct AppStateSnapshot {
     services: Vec<ServiceInstance>,
     active_service_id: Option<String>,
+    rail_items: Vec<RailItem>,
     settings: AppSettings,
     data_dir: String,
     version: String,
@@ -109,6 +110,7 @@ impl AppStateInner {
         AppStateSnapshot {
             services: self.config.services.clone(),
             active_service_id: self.config.active_service_id.clone(),
+            rail_items: self.config.rail_items.clone(),
             settings: self.config.settings.clone(),
             data_dir,
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -364,6 +366,7 @@ async fn add_service(
         };
         inner.last_active.insert(service.id.clone(), Instant::now());
         inner.config.services.push(service.clone());
+        inner.config.reconcile_rail_items();
         inner.config.active_service_id = Some(service.id.clone());
         inner.overlay_open = false;
         save_config(&app, &inner.config)?;
@@ -714,6 +717,23 @@ fn reorder_services(
 }
 
 #[tauri::command]
+fn update_rail_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rail_items: Vec<RailItem>,
+) -> Result<AppStateSnapshot, String> {
+    let snapshot = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.config.rail_items = rail_items;
+        inner.config.reconcile_rail_items();
+        save_config(&app, &inner.config)?;
+        inner.snapshot(&app)
+    };
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
 async fn remove_service(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -731,6 +751,7 @@ async fn remove_service(
             .map(|s| s.isolated_profile)
             .unwrap_or(false);
         inner.config.services.retain(|s| s.id != id);
+        inner.config.reconcile_rail_items();
         inner.unread_counts.remove(&id);
         inner.sleeping_ids.remove(&id);
         inner.last_active.remove(&id);
@@ -1021,6 +1042,7 @@ async fn import_config_json(
             *s = imported.settings.preferred_speaker_id.clone();
         }
         inner.config = imported;
+        inner.config.reconcile_rail_items();
         inner.sleeping_ids.clear();
         save_config(&app, &inner.config)?;
         (
@@ -1672,6 +1694,7 @@ pub fn run() {
             update_service,
             set_service_zoom,
             reorder_services,
+            update_rail_items,
             remove_service,
             reload_service,
             update_settings,

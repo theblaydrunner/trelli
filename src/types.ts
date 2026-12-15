@@ -124,9 +124,15 @@ export interface AppSettings {
   confirmBeforeRemove: boolean;
 }
 
+export type RailItem =
+  | { kind: "service"; id: string }
+  | { kind: "separator"; id: string }
+  | { kind: "folder"; id: string; name: string; collapsed: boolean; serviceIds: string[] };
+
 export interface AppStateSnapshot {
   services: ServiceInstance[];
   activeServiceId: string | null;
+  railItems: RailItem[];
   settings: AppSettings;
   dataDir: string;
   version: string;

@@ -21,6 +21,7 @@ import type {
   IconPack,
   LayoutMode,
   LinkRule,
+  RailItem,
   RamStats,
   ServiceInstance,
   StorageStats,
@@ -34,6 +35,7 @@ import type {
 let state: AppStateSnapshot = {
   services: [],
   activeServiceId: null,
+  railItems: [],
   settings: {
     customTitlebar: true,
     sidebarWidth: 64,
@@ -104,7 +106,6 @@ let editingColor = COLOR_SWATCHES[0];
 let editingEmoji: string | null = null;
 let editingZoom = 1.0;
 let editingDarkMode: DarkModePolicy = "native-dark";
-let draggedServiceId: string | null = null;
 
 const appWindow = getCurrentWindow();
 
@@ -369,6 +370,194 @@ function isPausedNow(): boolean {
   return typeof until === "number" && until > Math.floor(Date.now() / 1000);
 }
 
+let draggedRail: { kind: "service" | "separator" | "folder"; id: string } | null = null;
+
+async function saveRailItems(next: RailItem[]) {
+  state = await invoke<AppStateSnapshot>("update_rail_items", { railItems: next });
+  renderSidebar();
+}
+
+function getEffectiveRailItems(): RailItem[] {
+  if (state.railItems && state.railItems.length > 0) {
+    return state.railItems.map((it) =>
+      it.kind === "folder" ? { ...it, serviceIds: [...it.serviceIds] } : { ...it }
+    );
+  }
+  return state.services.map((s) => ({ kind: "service" as const, id: s.id }));
+}
+
+function extractDraggedItem(items: RailItem[], drag: { kind: string; id: string }): RailItem | null {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind === drag.kind && it.id === drag.id) {
+      items.splice(i, 1);
+      return it;
+    }
+    if (it.kind === "folder" && drag.kind === "service") {
+      const idx = it.serviceIds.indexOf(drag.id);
+      if (idx !== -1) {
+        it.serviceIds.splice(idx, 1);
+        return { kind: "service", id: drag.id };
+      }
+    }
+  }
+  return null;
+}
+
+async function moveRailItemBefore(targetKind: string, targetId: string) {
+  if (!draggedRail || (draggedRail.kind === targetKind && draggedRail.id === targetId)) return;
+  const items = getEffectiveRailItems();
+  const moved = extractDraggedItem(items, draggedRail);
+  if (!moved) return;
+
+  // If dropping a service onto another service inside a folder, insert right inside that folder
+  if (moved.kind === "service" && targetKind === "service") {
+    for (const it of items) {
+      if (it.kind === "folder") {
+        const fIdx = it.serviceIds.indexOf(targetId);
+        if (fIdx !== -1) {
+          it.serviceIds.splice(fIdx, 0, moved.id);
+          await saveRailItems(items);
+          return;
+        }
+      }
+    }
+  }
+
+  const destIdx = items.findIndex((it) => it.kind === targetKind && it.id === targetId);
+  if (destIdx === -1) {
+    items.push(moved);
+  } else {
+    items.splice(destIdx, 0, moved);
+  }
+  await saveRailItems(items);
+}
+
+async function moveServiceIntoFolder(serviceId: string, folderId: string) {
+  const items = getEffectiveRailItems();
+  const moved = extractDraggedItem(items, { kind: "service", id: serviceId });
+  if (!moved || moved.kind !== "service") return;
+  const folder = items.find((it) => it.kind === "folder" && it.id === folderId);
+  if (folder && folder.kind === "folder") {
+    folder.serviceIds.push(moved.id);
+    folder.collapsed = false;
+  } else {
+    items.push(moved);
+  }
+  await saveRailItems(items);
+}
+
+async function moveServiceOutOfFolder(serviceId: string) {
+  const items = getEffectiveRailItems();
+  const moved = extractDraggedItem(items, { kind: "service", id: serviceId });
+  if (!moved) return;
+  items.push(moved);
+  await saveRailItems(items);
+}
+
+async function addRailSeparator() {
+  const items = getEffectiveRailItems();
+  items.push({ kind: "separator", id: `sep-${Date.now()}` });
+  await saveRailItems(items);
+}
+
+async function addRailFolder() {
+  const raw = prompt("New folder name (e.g. Work, AI, Social):", "Work");
+  const name = raw?.trim();
+  if (!name) return;
+  const items = getEffectiveRailItems();
+  items.push({ kind: "folder", id: `fld-${Date.now()}`, name, collapsed: false, serviceIds: [] });
+  await saveRailItems(items);
+}
+
+function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced: boolean): HTMLButtonElement {
+  const isSleeping = state.sleepingIds.includes(svc.id);
+  const btn = document.createElement("button");
+  btn.className =
+    "service-item" +
+    (svc.id === state.activeServiceId ? " active" : "") +
+    (isSleeping ? " sleeping" : "");
+  btn.style.setProperty("--svc-color", svc.iconColor);
+  btn.draggable = true;
+  btn.dataset.id = svc.id;
+
+  const hint = state.settings.showShortcutHints && shortcutIdx >= 0 && shortcutIdx < 9 ? ` (Ctrl+${shortcutIdx + 1})` : "";
+  const statusTag = isSleeping ? " [Sleeping — click to wake]" : svc.muted ? " [Muted]" : "";
+  btn.title = `${svc.name}${statusTag}${hint}`;
+
+  const unread = state.unreadCounts[svc.id] || 0;
+  const isMutedEffective =
+    svc.muted || silenced || (state.inQuietHours && svc.muteDuringQuietHours);
+  const unreadHtml =
+    unread > 0
+      ? `<span class="unread-badge${isMutedEffective ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
+      : "";
+  const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
+  const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
+  const audioMuteHtml = svc.audioMuted ? `<span class="audio-mute-pill" title="Tab audio muted">🔇</span>` : "";
+  const splitHtml =
+    state.settings.splitServiceId === svc.id && state.activeServiceId !== svc.id
+      ? `<span class="split-badge-pill" title="Pinned in Split-View">◫</span>`
+      : "";
+  const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
+  btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${audioMuteHtml}${splitHtml}`;
+
+  btn.addEventListener("click", () => {
+    void switchService(svc.id);
+  });
+
+  btn.addEventListener("auxclick", (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      if (isSleeping) {
+        void switchService(svc.id);
+      } else {
+        void sleepService(svc.id);
+      }
+    }
+  });
+
+  btn.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    void openServiceContextMenu(svc, e.clientX, e.clientY);
+  });
+
+  btn.addEventListener("dragstart", (e) => {
+    draggedRail = { kind: "service", id: svc.id };
+    btn.classList.add("dragging");
+    e.dataTransfer?.setData("text/plain", svc.id);
+  });
+
+  btn.addEventListener("dragend", () => {
+    draggedRail = null;
+    btn.classList.remove("dragging");
+    serviceListEl.querySelectorAll(".drag-over, .drop-into-folder").forEach((el) => {
+      el.classList.remove("drag-over", "drop-into-folder");
+    });
+  });
+
+  btn.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (draggedRail && !(draggedRail.kind === "service" && draggedRail.id === svc.id)) {
+      btn.classList.add("drag-over");
+    }
+  });
+
+  btn.addEventListener("dragleave", () => {
+    btn.classList.remove("drag-over");
+  });
+
+  btn.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    btn.classList.remove("drag-over");
+    await moveRailItemBefore("service", svc.id);
+  });
+
+  return btn;
+}
+
 function renderSidebar() {
   applyChromeSettings();
   renderWorkspaceSwitcher();
@@ -383,116 +572,153 @@ function renderSidebar() {
       : "Notifications active (click to toggle DND)";
 
   const activeWs = state.settings.activeWorkspace;
-  const visibleServices = activeWs
-    ? state.services.filter((s) => (s.group || "").toLowerCase() === activeWs.toLowerCase())
-    : state.services;
+  const svcMap = new Map(state.services.map((s) => [s.id, s]));
+  const matchesWs = (svc: ServiceInstance) =>
+    !activeWs || (svc.group || "").toLowerCase() === activeWs.toLowerCase();
 
-  visibleServices.forEach((svc, idx) => {
-    const isSleeping = state.sleepingIds.includes(svc.id);
-    const btn = document.createElement("button");
-    btn.className =
-      "service-item" +
-      (svc.id === state.activeServiceId ? " active" : "") +
-      (isSleeping ? " sleeping" : "");
-    btn.style.setProperty("--svc-color", svc.iconColor);
-    btn.draggable = true;
-    btn.dataset.id = svc.id;
+  const items = getEffectiveRailItems();
+  let shortcutCounter = 0;
 
-    const hint = state.settings.showShortcutHints && idx < 9 ? ` (Ctrl+${idx + 1})` : "";
-    const statusTag = isSleeping ? " [Sleeping — click to wake]" : svc.muted ? " [Muted]" : "";
-    btn.title = `${svc.name}${statusTag}${hint}`;
-
-    const unread = state.unreadCounts[svc.id] || 0;
-    const isMutedEffective =
-      svc.muted || silenced || (state.inQuietHours && svc.muteDuringQuietHours);
-    const unreadHtml =
-      unread > 0
-        ? `<span class="unread-badge${isMutedEffective ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
-        : "";
-    const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
-    const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
-    const audioMuteHtml = svc.audioMuted ? `<span class="audio-mute-pill" title="Tab audio muted">🔇</span>` : "";
-    const splitHtml =
-      state.settings.splitServiceId === svc.id && state.activeServiceId !== svc.id
-        ? `<span class="split-badge-pill" title="Pinned in Split-View">◫</span>`
-        : "";
-    const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
-    btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${audioMuteHtml}${splitHtml}`;
-
-    btn.addEventListener("click", () => {
-      void switchService(svc.id);
-    });
-
-    // Middle-click puts an active service to sleep to reclaim RAM immediately
-    btn.addEventListener("auxclick", (e) => {
-      if (e.button === 1) {
+  for (const item of items) {
+    if (item.kind === "service") {
+      const svc = svcMap.get(item.id);
+      if (!svc || !matchesWs(svc)) continue;
+      serviceListEl.appendChild(buildServiceButton(svc, shortcutCounter++, silenced));
+    } else if (item.kind === "separator") {
+      if (activeWs) continue;
+      const sep = document.createElement("div");
+      sep.className = "rail-separator";
+      sep.draggable = true;
+      sep.title = "Separator — drag to reposition, right-click to remove";
+      sep.addEventListener("dragstart", (e) => {
+        draggedRail = { kind: "separator", id: item.id };
+        sep.classList.add("dragging");
+        e.dataTransfer?.setData("text/plain", item.id);
+      });
+      sep.addEventListener("dragend", () => {
+        draggedRail = null;
+        sep.classList.remove("dragging");
+        serviceListEl.querySelectorAll(".drag-over, .drop-into-folder").forEach((el) => {
+          el.classList.remove("drag-over", "drop-into-folder");
+        });
+      });
+      sep.addEventListener("dragover", (e) => {
         e.preventDefault();
-        if (isSleeping) {
-          void switchService(svc.id);
-        } else {
-          void sleepService(svc.id);
+        if (draggedRail && !(draggedRail.kind === "separator" && draggedRail.id === item.id)) {
+          sep.classList.add("drag-over");
         }
+      });
+      sep.addEventListener("dragleave", () => sep.classList.remove("drag-over"));
+      sep.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sep.classList.remove("drag-over");
+        await moveRailItemBefore("separator", item.id);
+      });
+      sep.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void openSeparatorContextMenu(item.id, e.clientX, e.clientY);
+      });
+      serviceListEl.appendChild(sep);
+    } else if (item.kind === "folder") {
+      const folderSvcs = item.serviceIds
+        .map((id) => svcMap.get(id))
+        .filter((s): s is ServiceInstance => Boolean(s) && matchesWs(s!));
+      if (activeWs && folderSvcs.length === 0) continue;
+
+      const wrap = document.createElement("div");
+      wrap.className = "rail-folder-wrap";
+
+      const folderBtn = document.createElement("button");
+      folderBtn.type = "button";
+      folderBtn.className = "rail-folder-tile";
+      folderBtn.draggable = true;
+      folderBtn.title = `${item.name} (${folderSvcs.length} ${folderSvcs.length === 1 ? "app" : "apps"}) — click to ${item.collapsed ? "expand" : "collapse"}, drag apps onto folder`;
+
+      const rolledUnread = folderSvcs.reduce((acc, s) => acc + (state.unreadCounts[s.id] || 0), 0);
+      const unreadHtml =
+        item.collapsed && rolledUnread > 0
+          ? `<span class="unread-badge">${rolledUnread > 99 ? "99+" : rolledUnread}</span>`
+          : "";
+      const folderSvg = item.collapsed
+        ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`
+        : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v1H2V6z"/><path d="M2 10h20l-2 9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2l-2-9z"/></svg>`;
+      const countHtml =
+        folderSvcs.length > 0 && item.collapsed
+          ? `<span class="rail-folder-count">${folderSvcs.length}</span>`
+          : "";
+      folderBtn.innerHTML = `${folderSvg}<span class="service-pill-label">${item.name}</span>${unreadHtml}${countHtml}`;
+
+      folderBtn.addEventListener("click", async () => {
+        const next = getEffectiveRailItems();
+        const target = next.find((x) => x.kind === "folder" && x.id === item.id);
+        if (target && target.kind === "folder") {
+          target.collapsed = !target.collapsed;
+          await saveRailItems(next);
+        }
+      });
+
+      folderBtn.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void openFolderContextMenu(item, e.clientX, e.clientY);
+      });
+
+      folderBtn.addEventListener("dragstart", (e) => {
+        draggedRail = { kind: "folder", id: item.id };
+        folderBtn.classList.add("dragging");
+        e.dataTransfer?.setData("text/plain", item.id);
+      });
+
+      folderBtn.addEventListener("dragend", () => {
+        draggedRail = null;
+        folderBtn.classList.remove("dragging");
+        serviceListEl.querySelectorAll(".drag-over, .drop-into-folder").forEach((el) => {
+          el.classList.remove("drag-over", "drop-into-folder");
+        });
+      });
+
+      folderBtn.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (!draggedRail) return;
+        if (draggedRail.kind === "service") {
+          folderBtn.classList.add("drop-into-folder");
+        } else if (!(draggedRail.kind === "folder" && draggedRail.id === item.id)) {
+          folderBtn.classList.add("drag-over");
+        }
+      });
+
+      folderBtn.addEventListener("dragleave", () => {
+        folderBtn.classList.remove("drop-into-folder", "drag-over");
+      });
+
+      folderBtn.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        folderBtn.classList.remove("drop-into-folder", "drag-over");
+        if (!draggedRail) return;
+        if (draggedRail.kind === "service") {
+          await moveServiceIntoFolder(draggedRail.id, item.id);
+        } else {
+          await moveRailItemBefore("folder", item.id);
+        }
+      });
+
+      wrap.appendChild(folderBtn);
+
+      if (!item.collapsed && folderSvcs.length > 0) {
+        const childBox = document.createElement("div");
+        childBox.className = "rail-folder-children";
+        for (const svc of folderSvcs) {
+          childBox.appendChild(buildServiceButton(svc, shortcutCounter++, silenced));
+        }
+        wrap.appendChild(childBox);
       }
-    });
 
-    btn.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      void openServiceContextMenu(svc, e.clientX, e.clientY);
-    });
-
-    btn.addEventListener("dragstart", (e) => {
-      draggedServiceId = svc.id;
-      btn.classList.add("dragging");
-      e.dataTransfer?.setData("text/plain", svc.id);
-    });
-
-    btn.addEventListener("dragend", () => {
-      draggedServiceId = null;
-      btn.classList.remove("dragging");
-      serviceListEl.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
-    });
-
-    btn.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      if (draggedServiceId && draggedServiceId !== svc.id) {
-        btn.classList.add("drag-over");
-      }
-    });
-
-    btn.addEventListener("dragleave", () => {
-      btn.classList.remove("drag-over");
-    });
-
-    btn.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      btn.classList.remove("drag-over");
-      if (!draggedServiceId || draggedServiceId === svc.id) return;
-
-      const ids = state.services.map((s) => s.id);
-      const fromIdx = ids.indexOf(draggedServiceId);
-      const toIdx = ids.indexOf(svc.id);
-      if (fromIdx === -1 || toIdx === -1) return;
-
-      ids.splice(fromIdx, 1);
-      ids.splice(toIdx, 0, draggedServiceId);
-
-      state = await invoke<AppStateSnapshot>("reorder_services", { orderedIds: ids });
-      renderSidebar();
-    });
-
-    serviceListEl.appendChild(btn);
-
-    // Visual divider: manual dividerAfter OR automatic divider when group changes
-    const nextSvc = visibleServices[idx + 1];
-    const groupChanged =
-      nextSvc && (svc.group || "") !== (nextSvc.group || "") && (svc.group || nextSvc.group);
-    if (svc.dividerAfter || groupChanged) {
-      const div = document.createElement("div");
-      div.className = "rail-divider";
-      serviceListEl.appendChild(div);
+      serviceListEl.appendChild(wrap);
     }
-  });
+  }
 
   emptyStateEl.classList.toggle("hidden", state.services.length > 0);
 }
@@ -928,6 +1154,37 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
       label: "Customize name, tag & color…",
       onClick: () => openServiceSettingsModal(svc.id),
     },
+    ...(() => {
+      const items = getEffectiveRailItems();
+      const parentFolder = items.find(
+        (it): it is Extract<RailItem, { kind: "folder" }> =>
+          it.kind === "folder" && it.serviceIds.includes(svc.id)
+      );
+      const folders = items.filter(
+        (it): it is Extract<RailItem, { kind: "folder" }> => it.kind === "folder"
+      );
+      const folderEntries: MenuEntry[] = [];
+      if (parentFolder) {
+        folderEntries.push({
+          label: `Move out of "${parentFolder.name}"`,
+          onClick: async () => {
+            await closeAllOverlays();
+            await moveServiceOutOfFolder(svc.id);
+          },
+        });
+      } else if (folders.length > 0) {
+        for (const f of folders.slice(0, 4)) {
+          folderEntries.push({
+            label: `Move into folder → ${f.name}`,
+            onClick: async () => {
+              await closeAllOverlays();
+              await moveServiceIntoFolder(svc.id, f.id);
+            },
+          });
+        }
+      }
+      return folderEntries;
+    })(),
     {
       label: "Open in default browser",
       onClick: async () => {
@@ -959,47 +1216,135 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
   await showContextMenu(entries, x, y);
 }
 
+async function openSeparatorContextMenu(sepId: string, x: number, y: number) {
+  await showContextMenu(
+    [
+      {
+        label: "Remove separator",
+        danger: true,
+        onClick: async () => {
+          const next = getEffectiveRailItems().filter(
+            (it) => !(it.kind === "separator" && it.id === sepId)
+          );
+          await closeAllOverlays();
+          await saveRailItems(next);
+        },
+      },
+      { sep: true },
+      {
+        label: "Add separator",
+        onClick: async () => {
+          await closeAllOverlays();
+          await addRailSeparator();
+        },
+      },
+      {
+        label: "Add folder…",
+        onClick: async () => {
+          await closeAllOverlays();
+          await addRailFolder();
+        },
+      },
+    ],
+    x,
+    y
+  );
+}
+
+async function openFolderContextMenu(
+  folder: Extract<RailItem, { kind: "folder" }>,
+  x: number,
+  y: number
+) {
+  const awakeInside = folder.serviceIds.filter((id) => !state.sleepingIds.includes(id));
+  const entries: MenuEntry[] = [
+    {
+      label: folder.collapsed ? "Expand folder" : "Collapse folder",
+      onClick: async () => {
+        const next = getEffectiveRailItems();
+        const target = next.find((it) => it.kind === "folder" && it.id === folder.id);
+        if (target && target.kind === "folder") {
+          target.collapsed = !target.collapsed;
+        }
+        await closeAllOverlays();
+        await saveRailItems(next);
+      },
+    },
+    {
+      label: "Rename folder…",
+      onClick: async () => {
+        await closeAllOverlays();
+        const raw = prompt("Rename folder:", folder.name);
+        const name = raw?.trim();
+        if (!name) return;
+        const next = getEffectiveRailItems();
+        const target = next.find((it) => it.kind === "folder" && it.id === folder.id);
+        if (target && target.kind === "folder") {
+          target.name = name;
+          await saveRailItems(next);
+        }
+      },
+    },
+  ];
+
+  if (awakeInside.length > 0) {
+    entries.push({
+      label: `Sleep all in "${folder.name}" (${awakeInside.length})`,
+      onClick: async () => {
+        await closeAllOverlays();
+        for (const id of awakeInside) {
+          await sleepService(id);
+        }
+        void refreshRamStats();
+      },
+    });
+  }
+
+  entries.push({ sep: true });
+  entries.push({
+    label: "Ungroup & delete folder",
+    danger: true,
+    onClick: async () => {
+      const items = getEffectiveRailItems();
+      const idx = items.findIndex((it) => it.kind === "folder" && it.id === folder.id);
+      if (idx !== -1) {
+        const replacement: RailItem[] = folder.serviceIds.map((id) => ({
+          kind: "service",
+          id,
+        }));
+        items.splice(idx, 1, ...replacement);
+      }
+      await closeAllOverlays();
+      await saveRailItems(items);
+    },
+  });
+
+  await showContextMenu(entries, x, y);
+}
+
 async function openWorkspaceContextMenu(x: number, y: number) {
-  const activeSvc = state.services.find((s) => s.id === state.activeServiceId);
   const hasInactiveAwake = state.services.some(
     (s) => s.id !== state.activeServiceId && !state.sleepingIds.includes(s.id)
   );
 
   const entries: MenuEntry[] = [
     { label: "Add a service…", onClick: () => openAddModal() },
-  ];
-
-  if (activeSvc) {
-    entries.push({
-      label: activeSvc.dividerAfter
-        ? `Remove divider after ${activeSvc.name}`
-        : `Add divider after ${activeSvc.name}`,
+    {
+      label: "Add separator",
       onClick: async () => {
-        state = await invoke<AppStateSnapshot>("update_service", {
-          payload: {
-            id: activeSvc.id,
-            name: activeSvc.name,
-            iconColor: activeSvc.iconColor,
-            emojiTag: activeSvc.emojiTag ?? null,
-            zoomFactor: activeSvc.zoomFactor,
-            darkMode: activeSvc.darkMode,
-            muted: activeSvc.muted,
-            muteDuringQuietHours: activeSvc.muteDuringQuietHours,
-            autoSleepMinutes: activeSvc.autoSleepMinutes ?? 0,
-            group: activeSvc.group ?? null,
-            dividerAfter: !activeSvc.dividerAfter,
-          },
-        });
         await closeAllOverlays();
-        renderSidebar();
+        await addRailSeparator();
       },
-    });
-  }
-
-  entries.push({
-    label: "Manage groups & services…",
-    onClick: () => openSettingsModal("services"),
-  });
+    },
+    {
+      label: "Add folder…",
+      onClick: async () => {
+        await closeAllOverlays();
+        await addRailFolder();
+      },
+    },
+    { sep: true },
+  ];
 
   if (hasInactiveAwake) {
     entries.push({
@@ -1013,7 +1358,6 @@ async function openWorkspaceContextMenu(x: number, y: number) {
     });
   }
 
-  entries.push({ sep: true });
   entries.push({ label: "Settings…", onClick: () => openSettingsModal() });
 
   await showContextMenu(entries, x, y);

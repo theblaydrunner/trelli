@@ -325,16 +325,95 @@ impl Default for AppSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RailItem {
+    Service {
+        id: String,
+    },
+    Separator {
+        id: String,
+    },
+    Folder {
+        id: String,
+        name: String,
+        #[serde(default)]
+        collapsed: bool,
+        #[serde(default, rename = "serviceIds")]
+        service_ids: Vec<String>,
+    },
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     pub services: Vec<ServiceInstance>,
     pub active_service_id: Option<String>,
     #[serde(default)]
+    pub rail_items: Vec<RailItem>,
+    #[serde(default)]
     pub settings: AppSettings,
 }
 
 impl AppConfig {
+    /// Ensures `rail_items` stays 100% consistent with `services` (auto-migrating legacy
+    /// configs and `divider_after` flags without ever losing or duplicating services).
+    pub fn reconcile_rail_items(&mut self) {
+        use std::collections::HashSet;
+        let valid_ids: HashSet<String> = self.services.iter().map(|s| s.id.clone()).collect();
+        let mut seen: HashSet<String> = HashSet::new();
+
+        if self.rail_items.is_empty() {
+            for (idx, svc) in self.services.iter().enumerate() {
+                self.rail_items.push(RailItem::Service { id: svc.id.clone() });
+                if svc.divider_after {
+                    self.rail_items.push(RailItem::Separator {
+                        id: format!("sep-migrated-{idx}"),
+                    });
+                }
+            }
+            return;
+        }
+
+        let mut cleaned: Vec<RailItem> = Vec::with_capacity(self.rail_items.len());
+        for item in self.rail_items.drain(..) {
+            match item {
+                RailItem::Service { id } => {
+                    if valid_ids.contains(&id) && seen.insert(id.clone()) {
+                        cleaned.push(RailItem::Service { id });
+                    }
+                }
+                RailItem::Separator { id } => {
+                    cleaned.push(RailItem::Separator { id });
+                }
+                RailItem::Folder {
+                    id,
+                    name,
+                    collapsed,
+                    service_ids,
+                } => {
+                    let kept: Vec<String> = service_ids
+                        .into_iter()
+                        .filter(|sid| valid_ids.contains(sid) && seen.insert(sid.clone()))
+                        .collect();
+                    cleaned.push(RailItem::Folder {
+                        id,
+                        name,
+                        collapsed,
+                        service_ids: kept,
+                    });
+                }
+            }
+        }
+
+        // Append any newly added service not yet in rail_items
+        for svc in &self.services {
+            if seen.insert(svc.id.clone()) {
+                cleaned.push(RailItem::Service { id: svc.id.clone() });
+            }
+        }
+        self.rail_items = cleaned;
+    }
     pub fn titlebar_height(&self) -> f64 {
         if self.settings.custom_titlebar {
             CUSTOM_TITLEBAR_HEIGHT
@@ -417,7 +496,9 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
     let Ok(contents) = fs::read_to_string(path) else {
         return AppConfig::default();
     };
-    serde_json::from_str(&contents).unwrap_or_default()
+    let mut cfg: AppConfig = serde_json::from_str(&contents).unwrap_or_default();
+    cfg.reconcile_rail_items();
+    cfg
 }
 
 pub fn save_config(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
@@ -528,5 +609,48 @@ mod tests {
         assert_eq!(resolved_profile_folder(&svc), "shared");
         svc.isolated_profile = true;
         assert_eq!(resolved_profile_folder(&svc), "svc-123");
+    }
+
+    #[test]
+    fn reconciles_rail_items_with_folders_and_separators() {
+        let mut cfg = AppConfig::default();
+        cfg.services.push(ServiceInstance {
+            id: "s1".into(),
+            catalog_id: "whatsapp".into(),
+            name: "WhatsApp".into(),
+            url: "https://web.whatsapp.com".into(),
+            icon_color: "#25D366".into(),
+            icon_label: "WA".into(),
+            emoji_tag: None,
+            zoom_factor: 1.0,
+            dark_mode: "native-dark".into(),
+            muted: false,
+            audio_muted: false,
+            mute_during_quiet_hours: false,
+            auto_sleep_minutes: None,
+            isolated_profile: false,
+            group: None,
+            divider_after: true,
+            custom_css: None,
+        });
+        cfg.reconcile_rail_items();
+        assert_eq!(cfg.rail_items.len(), 2); // Service s1 + migrated Separator
+
+        cfg.rail_items = vec![
+            RailItem::Folder {
+                id: "f1".into(),
+                name: "Work".into(),
+                collapsed: false,
+                service_ids: vec!["s1".into(), "stale".into()],
+            },
+            RailItem::Separator { id: "sep1".into() },
+        ];
+        cfg.reconcile_rail_items();
+        assert_eq!(cfg.rail_items.len(), 2);
+        if let RailItem::Folder { service_ids, .. } = &cfg.rail_items[0] {
+            assert_eq!(service_ids, &vec!["s1".to_string()]);
+        } else {
+            panic!("expected folder");
+        }
     }
 }

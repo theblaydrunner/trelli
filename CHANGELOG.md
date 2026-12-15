@@ -2,6 +2,12 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.1] - 2026-12-15
+### Added
+- **Firefox Bookmarks-Style Draggable Separators & Folders:** Right-click anywhere on the sidebar → **Add separator** or **Add folder…** to create first-class draggable separators and collapsible folders directly on the rail.
+- **Drag & Drop Into / Out of Folders:** Drag any service icon onto a folder to tuck it inside, drag services out to top level, drag separators and folders anywhere along the rail, and see rolled-up unread counts on collapsed folders.
+- **Folder Quick Actions:** Right-click any folder to **Expand / Collapse**, **Rename…**, **Sleep all in folder**, or **Ungroup & delete folder** (safely moves services back to top level without losing logins).
+
 ## [1.2.0] - 2026-12-15
 ### Added
 - **Split-View (Side-by-Side 2 Apps):** Right-click any service → **Open side-by-side (Split-View)** to pin a second web app beside your active service (`50/50` split with a 1-click close pill in the titlebar).
