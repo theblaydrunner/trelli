@@ -2,6 +2,10 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.8] - 2026-12-15
+### Fixed
+- **Click Windows Notification → Open Service & Chat:** Clicking a native Windows toast notification (e.g. from WhatsApp, Messenger, or Google Messages) now automatically restores Trelli from the tray/background, brings the window to the front, switches to the exact service that fired the alert, and lets the web app open that conversation.
+
 ## [1.2.7] - 2026-12-15
 ### Improved (RAM & Process Optimization — Verified via Argus)
 - **Renderer Process Consolidation (`--renderer-process-limit=10` + Disabled `SpareRendererForSitePerProcess` & `BackForwardCache`):** Stops Chromium from keeping idle spare renderers and navigated-away OAuth/login pages cached in memory, and consolidates cross-origin auth/captcha sub-frames (OOPIFs) instead of spawning 18+ renderer processes for 11 services.

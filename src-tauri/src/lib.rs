@@ -322,6 +322,56 @@ fn schedule_minimize_sleep(app: AppHandle) {
     });
 }
 
+pub fn focus_service_from_notification(app: &AppHandle, service_id: &str) {
+    let (services, active_id, split_id, sleeping, layout, policies, open_ext, snapshot) = {
+        let state = app.state::<AppState>();
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        if !inner.config.services.iter().any(|s| s.id == service_id) {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(prev_id) = inner.config.active_service_id.clone() {
+            if prev_id != service_id {
+                inner.last_active.insert(prev_id, now);
+            }
+        }
+        inner.last_active.insert(service_id.to_string(), now);
+        inner.sleeping_ids.remove(service_id);
+        inner.config.active_service_id = Some(service_id.to_string());
+        inner.overlay_open = false;
+        let _ = save_config(app, &inner.config);
+        (
+            inner.config.services.clone(),
+            inner.config.active_service_id.clone(),
+            inner.config.settings.split_service_id.clone(),
+            inner.sleeping_ids.clone(),
+            inner.layout(),
+            inner.policies.clone(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(app),
+        )
+    };
+
+    if let Some(win) = app.get_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+    webviews::sync_visibility(
+        app,
+        &services,
+        active_id.as_deref(),
+        split_id.as_deref(),
+        &sleeping,
+        false,
+        &layout,
+        &policies,
+        open_ext,
+    );
+    sync_island_from_state(app);
+    let _ = app.emit("trelli://state-sync", snapshot);
+}
+
 pub fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_window("main") {
         let is_visible = win.is_visible().unwrap_or(false);

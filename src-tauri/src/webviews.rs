@@ -171,7 +171,15 @@ fn service_init_script(
           removeEventListener() {{}},
         }};
       }}
-      return new OrigNotification(title, options);
+      const n = new OrigNotification(title, options);
+      try {{
+        n.addEventListener('click', function() {{
+          if (window.chrome && window.chrome.webview) {{
+            window.chrome.webview.postMessage('__trelli_notif_click__');
+          }}
+        }});
+      }} catch (_) {{}}
+      return n;
     }}
     TrelliNotification.prototype = OrigNotification.prototype;
     Object.defineProperty(TrelliNotification, 'permission', {{
@@ -583,7 +591,7 @@ fn attach_native_hooks(
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
         DownloadStartingEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
-        WebResourceRequestedEventHandler,
+        WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
     };
     use windows::core::{w, HSTRING, Interface, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -791,7 +799,7 @@ fn attach_native_hooks(
             // 8. Live Address Bar URL sync (SourceChanged)
             let mut src_token = 0i64;
             let src_app = app.clone();
-            let src_svc_id = service_id;
+            let src_svc_id = service_id.clone();
             let src_handler =
                 SourceChangedEventHandler::create(Box::new(move |sender, _args| {
                     if let Some(wv_core) = sender {
@@ -807,6 +815,25 @@ fn attach_native_hooks(
                     Ok(())
                 }));
             let _ = core.add_SourceChanged(&src_handler, &mut src_token);
+
+            // 9. Clicking a native Windows notification restores Trelli & jumps to that service/chat
+            let mut msg_token = 0i64;
+            let msg_app = app.clone();
+            let msg_svc_id = service_id;
+            let msg_handler =
+                WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
+                    if let Some(args) = args {
+                        let mut ptr = PWSTR::null();
+                        if args.TryGetWebMessageAsString(&mut ptr).is_ok() {
+                            let msg = take_pwstr(ptr);
+                            if msg == "__trelli_notif_click__" {
+                                crate::focus_service_from_notification(&msg_app, &msg_svc_id);
+                            }
+                        }
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_WebMessageReceived(&msg_handler, &mut msg_token);
         }
     });
 }
