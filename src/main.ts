@@ -135,7 +135,10 @@ const emojiPickerEl = document.getElementById("emoji-picker")!;
 const colorPickerEl = document.getElementById("color-picker")!;
 const svcZoomLabelEl = document.getElementById("svc-zoom-label")!;
 const svcDarkModeEl = document.getElementById("svc-dark-mode")!;
+const svcEditDesktopNotifEl = document.getElementById("svc-edit-desktop-notif") as HTMLInputElement;
+const svcEditHideBadgeEl = document.getElementById("svc-edit-hide-badge") as HTMLInputElement;
 const svcEditMutedEl = document.getElementById("svc-edit-muted") as HTMLInputElement;
+const perAppNotifListEl = document.getElementById("per-app-notif-list")!;
 const svcEditQuietEl = document.getElementById("svc-edit-quiet") as HTMLInputElement;
 const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectElement;
 const svcEditSleepCustomEl = document.getElementById("svc-edit-sleep-custom") as HTMLInputElement;
@@ -672,7 +675,7 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
   const statusTag = isSleeping ? " [Sleeping — click to wake]" : svc.muted ? " [Muted]" : "";
   btn.title = `${svc.name}${statusTag}${hint}`;
 
-  const unread = state.unreadCounts[svc.id] || 0;
+  const unread = svc.hideBadge ? 0 : state.unreadCounts[svc.id] || 0;
   const isMutedEffective =
     svc.muted || silenced || (state.inQuietHours && svc.muteDuringQuietHours);
   const unreadHtml =
@@ -775,7 +778,10 @@ function renderSidebar() {
       folderBtn.dataset.railId = item.id;
       folderBtn.title = `${item.name} (${folderSvcs.length} ${folderSvcs.length === 1 ? "app" : "apps"}) — click to ${item.collapsed ? "expand" : "collapse"}, drag apps onto folder`;
 
-      const rolledUnread = folderSvcs.reduce((acc, s) => acc + (state.unreadCounts[s.id] || 0), 0);
+      const rolledUnread = folderSvcs.reduce(
+        (acc, s) => acc + (s.hideBadge ? 0 : state.unreadCounts[s.id] || 0),
+        0
+      );
       const unreadHtml =
         item.collapsed && rolledUnread > 0
           ? `<span class="unread-badge">${rolledUnread > 99 ? "99+" : rolledUnread}</span>`
@@ -918,6 +924,8 @@ async function openServiceSettingsModal(serviceId: string) {
   editingZoom = svc.zoomFactor || 1.0;
   editingDarkMode = svc.darkMode || "native-dark";
   svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
+  svcEditDesktopNotifEl.checked = svc.desktopNotifications !== false;
+  svcEditHideBadgeEl.checked = Boolean(svc.hideBadge);
   svcEditMutedEl.checked = Boolean(svc.muted);
   svcEditQuietEl.checked = Boolean(svc.muteDuringQuietHours);
   const sleepSecs =
@@ -1126,6 +1134,48 @@ function renderSettingsModal() {
   storagePathEl.textContent = state.dataDir || "%LOCALAPPDATA%\\app.trelli.desktop";
   aboutVersionEl.textContent = `v${state.version}`;
 
+  perAppNotifListEl.innerHTML = "";
+  if (state.services.length === 0) {
+    perAppNotifListEl.innerHTML = `<p class="muted">Add services to configure per-app Windows notifications and unread badges.</p>`;
+  } else {
+    for (const svc of state.services) {
+      const row = document.createElement("div");
+      row.className = "settings-svc-row";
+      const winOn = svc.desktopNotifications !== false;
+      const badgeHidden = Boolean(svc.hideBadge);
+      row.innerHTML = `
+        <div class="settings-svc-left">
+          <div class="catalog-icon" style="--svc-color:${svc.iconColor}">
+            ${renderServiceGlyph(svc.catalogId, svc.iconLabel)}
+          </div>
+          <div style="min-width:0">
+            <div class="catalog-name">${svc.emojiTag ? `${svc.emojiTag} ` : ""}${svc.name}</div>
+            <div class="settings-svc-url">${winOn ? "🔔 Windows alerts on" : "🔕 Windows alerts off"} · ${badgeHidden ? "Badge hidden" : "Badge shown"}</div>
+          </div>
+        </div>
+        <div class="svc-row-badges" style="gap:10px">
+          <label class="inline-check" title="Allow native Windows toast alerts from this app">
+            <input type="checkbox" data-win-notif="${svc.id}" ${winOn ? "checked" : ""} />
+            <span>Windows alerts</span>
+          </label>
+          <label class="inline-check" title="Permanently hide the 99+ unread badge & tray dot for this app">
+            <input type="checkbox" data-hide-badge="${svc.id}" ${badgeHidden ? "checked" : ""} />
+            <span>Hide badge</span>
+          </label>
+        </div>
+      `;
+      row.querySelector<HTMLInputElement>(`[data-win-notif="${svc.id}"]`)!.addEventListener("change", async (e) => {
+        const checked = (e.target as HTMLInputElement).checked;
+        await quickUpdateServiceField(svc, { desktopNotifications: checked });
+      });
+      row.querySelector<HTMLInputElement>(`[data-hide-badge="${svc.id}"]`)!.addEventListener("change", async (e) => {
+        const checked = (e.target as HTMLInputElement).checked;
+        await quickUpdateServiceField(svc, { hideBadge: checked });
+      });
+      perAppNotifListEl.appendChild(row);
+    }
+  }
+
   settingsServiceListEl.innerHTML = "";
   if (state.services.length === 0) {
     settingsServiceListEl.innerHTML = `<p class="muted">No services added yet.</p>`;
@@ -1291,6 +1341,25 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
       onClick: async () => {
         await closeAllOverlays();
         await invoke("mark_service_read", { id: svc.id });
+      },
+    },
+    {
+      label: svc.hideBadge ? "Show unread badge" : "Hide unread badge (99+)",
+      onClick: async () => {
+        await closeAllOverlays();
+        await quickUpdateServiceField(svc, { hideBadge: !svc.hideBadge });
+      },
+    },
+    {
+      label:
+        svc.desktopNotifications !== false
+          ? "Windows alerts: On (turn off)"
+          : "Windows alerts: Off (turn on)",
+      onClick: async () => {
+        await closeAllOverlays();
+        await quickUpdateServiceField(svc, {
+          desktopNotifications: svc.desktopNotifications === false,
+        });
       },
     },
     {
@@ -1529,6 +1598,37 @@ async function openTitlebarContextMenu(x: number, y: number) {
     x,
     y
   );
+}
+
+async function quickUpdateServiceField(
+  svc: ServiceInstance,
+  patch: Partial<{ desktopNotifications: boolean; hideBadge: boolean; muted: boolean }>
+) {
+  state = await invoke<AppStateSnapshot>("update_service", {
+    payload: {
+      id: svc.id,
+      name: svc.name,
+      iconColor: svc.iconColor,
+      emojiTag: svc.emojiTag ?? null,
+      zoomFactor: svc.zoomFactor,
+      darkMode: svc.darkMode,
+      muted: patch.muted ?? svc.muted,
+      desktopNotifications: patch.desktopNotifications ?? svc.desktopNotifications !== false,
+      hideBadge: patch.hideBadge ?? Boolean(svc.hideBadge),
+      muteDuringQuietHours: svc.muteDuringQuietHours,
+      autoSleepSeconds:
+        svc.autoSleepSeconds ?? (svc.autoSleepMinutes ? svc.autoSleepMinutes * 60 : 0),
+      sleepOnMinimize: svc.sleepOnMinimize,
+      startAsleep: svc.startAsleep,
+      group: svc.group ?? null,
+      dividerAfter: svc.dividerAfter,
+      customCss: svc.customCss ?? "",
+    },
+  });
+  renderSidebar();
+  if (!modalSettingsEl.classList.contains("hidden")) {
+    renderSettingsModal();
+  }
 }
 
 async function saveSettingsPatch(patch: Partial<AppSettings>) {
@@ -1924,6 +2024,8 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       emojiTag: editingEmoji,
       zoomFactor: editingZoom,
       darkMode: editingDarkMode,
+      desktopNotifications: svcEditDesktopNotifEl.checked,
+      hideBadge: svcEditHideBadgeEl.checked,
       muted: svcEditMutedEl.checked,
       muteDuringQuietHours: svcEditQuietEl.checked,
       autoSleepSeconds:

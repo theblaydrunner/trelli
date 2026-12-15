@@ -119,7 +119,7 @@ export const SERVICE_CATALOG: CatalogService[] = [
   {
     id: "teams",
     name: "Microsoft Teams",
-    url: "https://teams.microsoft.com",
+    url: "https://teams.cloud.microsoft",
     category: "Work & Business",
     color: "#5B5FC7",
     short: "TM",

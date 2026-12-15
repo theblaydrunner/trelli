@@ -12,6 +12,8 @@ export interface ServiceInstance {
   darkMode: DarkModePolicy;
   muted: boolean;
   audioMuted: boolean;
+  desktopNotifications: boolean;
+  hideBadge: boolean;
   muteDuringQuietHours: boolean;
   autoSleepMinutes?: number | null;
   autoSleepSeconds?: number | null;

@@ -261,6 +261,26 @@
             <div class="section-label">Notifications</div>
             <div class="setting-row-compact">
               <div>
+                <div class="setting-title">Windows desktop notifications</div>
+                <div class="setting-desc">Allow this app to send native Windows Action Center / toast alerts.</div>
+              </div>
+              <label class="switch">
+                <input id="svc-edit-desktop-notif" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="setting-row-compact">
+              <div>
+                <div class="setting-title">Hide unread badge (99+)</div>
+                <div class="setting-desc">Permanently hide the unread count pill, tray red dot, and alert chime for this app.</div>
+              </div>
+              <label class="switch">
+                <input id="svc-edit-hide-badge" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="setting-row-compact">
+              <div>
                 <div class="setting-title">Mute this app</div>
                 <div class="setting-desc">Suppresses tray red dot &amp; alerts. Sidebar badge still updates quietly.</div>
               </div>
@@ -562,6 +582,12 @@
                     <label><span>From</span><input id="set-quiet-start" class="time-input" type="time" value="19:00" /></label>
                     <label><span>Until</span><input id="set-quiet-end" class="time-input" type="time" value="08:00" /></label>
                   </div>
+                </div>
+
+                <div class="setting-block">
+                  <div class="setting-title">Per-App Windows Notifications &amp; Unread Badges</div>
+                  <div class="setting-desc" style="margin-bottom:8px">Choose which apps can fire native Windows toast alerts, or permanently hide noisy <code>99+</code> unread badges (e.g. email inboxes).</div>
+                  <div id="per-app-notif-list" class="settings-svc-list"></div>
                 </div>
               </div>
 

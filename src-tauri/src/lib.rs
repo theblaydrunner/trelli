@@ -95,7 +95,7 @@ impl AppStateInner {
         let quiet = self.is_in_quiet_hours();
         let mut total = 0u32;
         for svc in &self.config.services {
-            if svc.muted || (quiet && svc.mute_during_quiet_hours) {
+            if svc.muted || svc.hide_badge || (quiet && svc.mute_during_quiet_hours) {
                 continue;
             }
             total = total.saturating_add(*self.unread_counts.get(&svc.id).unwrap_or(&0));
@@ -136,7 +136,7 @@ pub fn refresh_tray_and_badges(app: &AppHandle) {
                 .services
                 .iter()
                 .filter_map(|s| {
-                    if s.muted || (quiet && s.mute_during_quiet_hours) {
+                    if s.muted || s.hide_badge || (quiet && s.mute_during_quiet_hours) {
                         return None;
                     }
                     let c = *inner.unread_counts.get(&s.id).unwrap_or(&0);
@@ -202,7 +202,11 @@ pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
                     .services
                     .iter()
                     .find(|s| s.id == service_id)
-                    .map(|s| s.muted || (inner.is_in_quiet_hours() && s.mute_during_quiet_hours))
+                    .map(|s| {
+                        s.muted
+                            || s.hide_badge
+                            || (inner.is_in_quiet_hours() && s.mute_during_quiet_hours)
+                    })
                     .unwrap_or(false);
             let flash = increased && !svc_silenced && inner.config.settings.flash_taskbar_on_unread;
             let sound = if increased && !svc_silenced && inner.config.settings.notification_sound != "none" {
@@ -368,6 +372,8 @@ struct UpdateServicePayload {
     zoom_factor: Option<f64>,
     dark_mode: Option<String>,
     muted: Option<bool>,
+    desktop_notifications: Option<bool>,
+    hide_badge: Option<bool>,
     mute_during_quiet_hours: Option<bool>,
     auto_sleep_minutes: Option<u32>,
     auto_sleep_seconds: Option<u32>,
@@ -419,6 +425,8 @@ async fn add_service(
             dark_mode: inner.config.settings.default_dark_mode.clone(),
             muted: false,
             audio_muted: false,
+            desktop_notifications: true,
+            hide_badge: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
             auto_sleep_seconds: None,
@@ -688,8 +696,9 @@ async fn update_service(
         return Err("Name cannot be empty".into());
     }
 
-    let (zoom_to_apply, dark_mode_to_apply, custom_css_to_apply, snapshot) = {
+    let (zoom_to_apply, dark_mode_to_apply, custom_css_to_apply, allow_notif, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
+        let globally_silenced = inner.is_globally_silenced();
         let svc = inner
             .config
             .services
@@ -707,6 +716,12 @@ async fn update_service(
         }
         if let Some(m) = payload.muted {
             svc.muted = m;
+        }
+        if let Some(dn) = payload.desktop_notifications {
+            svc.desktop_notifications = dn;
+        }
+        if let Some(hb) = payload.hide_badge {
+            svc.hide_badge = hb;
         }
         if let Some(mq) = payload.mute_during_quiet_hours {
             svc.mute_during_quiet_hours = mq;
@@ -733,13 +748,15 @@ async fn update_service(
         let z = svc.zoom_factor;
         let dm = svc.dark_mode.clone();
         let css = svc.custom_css.clone();
+        let allow_n = svc.desktop_notifications && !svc.muted && !globally_silenced;
         save_config(&app, &inner.config)?;
-        (z, dm, css, inner.snapshot(&app))
+        (z, dm, css, allow_n, inner.snapshot(&app))
     };
 
     let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
     webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply);
     webviews::apply_service_custom_css(&app, &payload.id, custom_css_to_apply.as_deref());
+    webviews::apply_service_desktop_notifications(&app, &payload.id, allow_notif);
     refresh_tray_and_badges(&app);
     Ok(snapshot)
 }

@@ -2,6 +2,15 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.6] - 2026-12-15
+### Fixed
+- **Google Passkey Regional Redirect (`google.com.au`, `google.co.uk`, etc.):** Fixed Gmail & Google Messages bouncing post-Passkey `SetSID` cookie-sync redirects (`accounts.google.com.au`, `www.google.com.au`, `accounts.google.co.*`, `accounts.google.<cc>`) out to the external browser instead of completing sign-in seamlessly inside Trelli.
+- **Microsoft Teams New URL (`teams.cloud.microsoft`):** Updated Microsoft Teams in the catalog and automatically migrated existing `teams.microsoft.com` entries to Microsoft's new `https://teams.cloud.microsoft` URL (preserving all logins).
+
+### Added
+- **Per-Service Native Windows Notifications:** Control which individual apps can fire native Windows toast / Action Center notifications via **Settings → General → Per-App Windows Notifications & Unread Badges**, the **Customize** modal, or right-click → **`<Service> settings ▸`** (applies live without reloading).
+- **Permanently Hide Unread Badge (`99+`):** Per-service toggle to permanently hide noisy `99+` unread count pills, tray red dots, taskbar flashes, and alert chimes for apps you prefer to check manually (e.g. Gmail, Outlook, Proton Mail).
+
 ## [1.2.5] - 2026-12-15
 ### Fixed
 - **Outlook Login Redirect & Infinite Loading Splash:** `outlook.live.com/mail/` (base domain `live.com`) now keeps the full Microsoft authentication & redirect ecosystem (`microsoft.com`, `outlook.office.com`, `outlook.cloud.microsoft`, `office.com`, `office365.com`, `microsoftonline.com`, `msauth.net`, `msftauth.net`, `msftidentity.com`, `login.live.com`, `login.microsoft.com`) inside the Outlook webview instead of bouncing the sign-in redirect to the external browser and freezing on the Outlook envelope loading screen.

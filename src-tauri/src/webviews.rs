@@ -69,6 +69,7 @@ fn service_init_script(
     cam_id: Option<&str>,
     speaker_id: Option<&str>,
     custom_css: Option<&str>,
+    desktop_notifications: bool,
 ) -> String {
     let mic_json = serde_json::to_string(&mic_id).unwrap_or_else(|_| "null".into());
     let cam_json = serde_json::to_string(&cam_id).unwrap_or_else(|_| "null".into());
@@ -155,6 +156,37 @@ fn service_init_script(
       return origPlay.apply(this, arguments);
     }};
   }}
+  let allowDesktopNotif = {desktop_notifications};
+  window.__trelliSetDesktopNotifications = function(on) {{
+    allowDesktopNotif = !!on;
+  }};
+  if (typeof window.Notification === 'function') {{
+    const OrigNotification = window.Notification;
+    function TrelliNotification(title, options) {{
+      if (!allowDesktopNotif) {{
+        return {{
+          title: title || '',
+          close() {{}},
+          addEventListener() {{}},
+          removeEventListener() {{}},
+        }};
+      }}
+      return new OrigNotification(title, options);
+    }}
+    TrelliNotification.prototype = OrigNotification.prototype;
+    Object.defineProperty(TrelliNotification, 'permission', {{
+      get() {{ return allowDesktopNotif ? OrigNotification.permission : 'denied'; }},
+      configurable: true,
+    }});
+    TrelliNotification.requestPermission = function(cb) {{
+      if (!allowDesktopNotif) {{
+        if (typeof cb === 'function') cb('denied');
+        return Promise.resolve('denied');
+      }}
+      return OrigNotification.requestPermission(cb);
+    }};
+    try {{ window.Notification = TrelliNotification; }} catch (_) {{}}
+  }}
   const applyInitial = () => {{
     if ({force_dark}) window.__trelliSetForceDark(true);
     window.__trelliSetCustomCss({css_json});
@@ -187,9 +219,49 @@ fn host_in_list(lower_host: &str, domains: &[&str]) -> bool {
     domains.iter().any(|d| host_matches(lower_host, d))
 }
 
+/// Matches Google's global and regional ccTLD domains (e.g. `accounts.google.com.au`,
+/// `www.google.com.au`, `accounts.google.co.uk`, `accounts.google.de`) used during
+/// Passkey / SetSID cross-domain sign-in redirects.
+fn is_google_domain(lower_host: &str) -> bool {
+    if host_in_list(
+        lower_host,
+        &[
+            "google.com",
+            "accounts.youtube.com",
+            "gstatic.com",
+            "googleusercontent.com",
+            "googleapis.com",
+            "withgoogle.com",
+        ],
+    ) {
+        return true;
+    }
+    let parts: Vec<&str> = lower_host.split('.').collect();
+    if parts.len() >= 3 {
+        let n = parts.len();
+        // e.g. google.com.au, accounts.google.com.au, google.co.uk, accounts.google.co.jp
+        if parts[n - 3] == "google" && (parts[n - 2] == "com" || parts[n - 2] == "co") && parts[n - 1].len() == 2 {
+            return true;
+        }
+    }
+    if parts.len() >= 2 {
+        let n = parts.len();
+        // e.g. accounts.google.de, accounts.google.fr, www.google.ca
+        if parts[n - 2] == "google" && parts[n - 1].len() == 2 {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
     let lower = host.to_ascii_lowercase();
     if host_matches(&lower, service_base_domain) {
+        return true;
+    }
+
+    // Any regional Google auth host (e.g. accounts.google.com.au) is always an OAuth/Passkey flow
+    if lower.starts_with("accounts.google.") || lower.starts_with("myaccount.google.") {
         return true;
     }
 
@@ -233,7 +305,7 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
         "proton.me" | "protonmail.com" => {
             host_in_list(&lower, &["proton.me", "protonmail.com", "proton.ch"])
         }
-        "google.com" => host_in_list(&lower, &["accounts.youtube.com", "gstatic.com"]),
+        "google.com" => is_google_domain(&lower),
         _ => false,
     };
     if companion_match {
@@ -498,14 +570,15 @@ fn attach_native_hooks(
     policies: RuntimePolicies,
     dark_mode: String,
     audio_muted: bool,
+    desktop_notifications: bool,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_13, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
         COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
         COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
@@ -641,7 +714,7 @@ fn attach_native_hooks(
                 }));
             let _ = core.add_DocumentTitleChanged(&title_handler, &mut title_token);
 
-            // 5. Mic, Camera, Notifications & Clipboard Permissions for Voice/Video Calls
+            // 5. Mic, Camera, Clipboard & Per-Service Native Windows Notifications Permissions
             let allow_media_calls = policies.allow_media_calls.clone();
             let mut perm_token = 0i64;
             let perm_handler =
@@ -651,11 +724,17 @@ fn attach_native_hooks(
                     };
                     let mut kind = Default::default();
                     if args.PermissionKind(&mut kind).is_ok() {
-                        let is_call_or_notif = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                        if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+                            let state = if desktop_notifications {
+                                COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                            } else {
+                                COREWEBVIEW2_PERMISSION_STATE_DENY
+                            };
+                            let _ = args.SetState(state);
+                        } else if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
                             || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
-                        if is_call_or_notif {
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                        {
                             let state = if allow_media_calls.load(Ordering::Relaxed) {
                                 COREWEBVIEW2_PERMISSION_STATE_ALLOW
                             } else {
@@ -740,6 +819,7 @@ fn attach_native_hooks(
     _policies: RuntimePolicies,
     _dark_mode: String,
     _audio_muted: bool,
+    _desktop_notifications: bool,
 ) {
 }
 
@@ -796,6 +876,7 @@ pub fn ensure_service_webview(
         cam_pref.as_deref(),
         spk_pref.as_deref(),
         service.custom_css.as_deref(),
+        service.desktop_notifications && !service.muted,
     );
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
@@ -839,7 +920,7 @@ pub fn ensure_service_webview(
                     .map(|h| {
                         let l = h.to_ascii_lowercase();
                         let p = url.path().to_ascii_lowercase();
-                        l.contains("accounts.google.com")
+                        l.starts_with("accounts.google.")
                             || l.contains("login.microsoftonline.com")
                             || l.contains("login.microsoft.com")
                             || l.contains("login.live.com")
@@ -881,6 +962,7 @@ pub fn ensure_service_webview(
         policies.clone(),
         service.dark_mode.clone(),
         service.audio_muted,
+        service.desktop_notifications && !service.muted,
     );
 
     apply_memory_target(&webview, !visible);
@@ -924,6 +1006,14 @@ pub fn apply_media_prefs_all(
 pub fn apply_service_audio_mute(app: &AppHandle, service_id: &str, muted: bool) {
     if let Some(wv) = app.get_webview(&service_label(service_id)) {
         apply_webview_audio_mute(&wv, muted);
+    }
+}
+
+pub fn apply_service_desktop_notifications(app: &AppHandle, service_id: &str, enabled: bool) {
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        let _ = wv.eval(format!(
+            "window.__trelliSetDesktopNotifications && window.__trelliSetDesktopNotifications({enabled});"
+        ));
     }
 }
 
@@ -1198,6 +1288,20 @@ mod tests {
 
         let gmail_passkey_redirect = Url::parse("https://mail.google.com/mail/u/0/").unwrap();
         assert!(should_keep_in_webview(&gmail_passkey_redirect, "google.com"));
+
+        // Regional Google Passkey SetSID cookie-sync redirects (e.g. Australia .com.au / UK .co.uk)
+        for google_regional in [
+            "https://accounts.google.com.au/accounts/SetSID?ssdc=1",
+            "https://www.google.com.au/accounts/SetSID?ssdc=1",
+            "https://accounts.google.co.uk/signin/v2/identifier",
+            "https://accounts.google.de/ServiceLogin",
+        ] {
+            let u = Url::parse(google_regional).unwrap();
+            assert!(
+                should_keep_in_webview(&u, "google.com"),
+                "expected Google service to keep {google_regional} in-webview"
+            );
+        }
 
         // Outlook (outlook.live.com -> base domain "live.com") redirects through
         // Microsoft / Office / Cloud.Microsoft / Entra auth hosts before sign-in.

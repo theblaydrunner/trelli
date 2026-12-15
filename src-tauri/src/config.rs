@@ -29,6 +29,12 @@ pub struct ServiceInstance {
     pub muted: bool,
     #[serde(default)]
     pub audio_muted: bool,
+    /// Allow this service to fire native Windows toast notifications via WebView2.
+    #[serde(default = "default_true")]
+    pub desktop_notifications: bool,
+    /// Permanently hide the sidebar unread count pill (e.g. 99+) & tray badge for this service.
+    #[serde(default)]
+    pub hide_badge: bool,
     #[serde(default)]
     pub mute_during_quiet_hours: bool,
     /// Optional idle auto-sleep timer in minutes (legacy, migrated via effective_auto_sleep_seconds).
@@ -510,6 +516,11 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         return AppConfig::default();
     };
     let mut cfg: AppConfig = serde_json::from_str(&contents).unwrap_or_default();
+    for svc in &mut cfg.services {
+        if svc.url.trim_end_matches('/').eq_ignore_ascii_case("https://teams.microsoft.com") {
+            svc.url = "https://teams.cloud.microsoft".to_string();
+        }
+    }
     cfg.reconcile_rail_items();
     cfg
 }
@@ -612,6 +623,8 @@ mod tests {
             dark_mode: "native-dark".into(),
             muted: false,
             audio_muted: false,
+            desktop_notifications: true,
+            hide_badge: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
             auto_sleep_seconds: None,
@@ -642,6 +655,8 @@ mod tests {
             dark_mode: "native-dark".into(),
             muted: false,
             audio_muted: false,
+            desktop_notifications: true,
+            hide_badge: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
             auto_sleep_seconds: None,
