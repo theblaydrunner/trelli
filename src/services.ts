@@ -1,3 +1,4 @@
+import { escapeHtml, safeCssHexColor } from "./sanitize";
 import type { CatalogCategory, CatalogService } from "./types";
 
 export const CATALOG_CATEGORIES: CatalogCategory[] = [
@@ -325,7 +326,7 @@ export function renderBrandHqGlyph(catalogId: string, fallbackShort: string, col
     case "gemini":
       return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><defs><linearGradient id="bhq-ge" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse"><stop stop-color="#4285F4"/><stop offset="1" stop-color="#9B72CB"/></linearGradient></defs><path d="M16 3l3.6 9.4L29 16l-9.4 3.6L16 29l-3.6-9.4L3 16l9.4-3.6L16 3z" fill="url(#bhq-ge)"/></svg>`;
     default:
-      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="3" width="26" height="26" rx="8" fill="${color}"/><text x="16" y="20.5" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" font-family="Segoe UI, sans-serif">${fallbackShort.slice(0, 2).toUpperCase()}</text></svg>`;
+      return `<svg viewBox="0 0 32 32" width="24" height="24" fill="none"><rect x="3" y="3" width="26" height="26" rx="8" fill="${safeCssHexColor(color)}"/><text x="16" y="20.5" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" font-family="Segoe UI, sans-serif">${escapeHtml(fallbackShort.slice(0, 2).toUpperCase())}</text></svg>`;
   }
 }
 
@@ -380,6 +381,6 @@ export function renderServiceGlyph(catalogId: string, fallbackShort: string): st
     case "carousell":
       return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h12l1.2 12a2 2 0 0 1-2 2H6.8a2 2 0 0 1-2-2L6 7z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/></svg>`;
     default:
-      return `<span class="glyph-text">${fallbackShort.slice(0, 2).toUpperCase()}</span>`;
+      return `<span class="glyph-text">${escapeHtml(fallbackShort.slice(0, 2).toUpperCase())}</span>`;
   }
 }

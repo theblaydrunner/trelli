@@ -14,7 +14,7 @@ Everything you need to master **Trelli** — from multi-account messaging and RA
 
 ## 2. Keeping RAM Ultra-Low
 Trelli is engineered to use a fraction of Electron hubs (Rambox, Ferdium, Wavebox):
-- **Automatic Background Low-Memory Target:** Every inactive tab (and all tabs when minimized to tray) automatically drops to WebView2's `LOW` memory target (`~15–20 MiB` physical RAM) while keeping WebSockets, chats, and unread badges 100% live.
+- **Automatic Background Low-Memory Target & Adaptive Memory-Saver:** Inactive tabs automatically use WebView2's `LOW` memory target (measured examples on a Windows 11 test system ranged from `~15–80 MiB` per idle tab depending on the app; actual usage varies). Note: uncreated or deeply sleeping services cannot deliver live background notifications — mark essential chat apps **Keep active for live notifications** in their Customize menu.
 - **Manual Sleep:** **Middle-click** any icon (or right-click → **Put to sleep**) to hibernate it immediately.
 - **Fast Sleep vs. Deep Sleep (*Settings → General → Performance & RAM Engine*):**
   - **Deep Sleep (`0 MiB`):** Closes the child WebView2 completely; reloads cleanly on click.
@@ -60,7 +60,7 @@ Open **Settings → Audio & Video**:
 ## 6. Storage, Backups & Safe Cache Cleaning
 All data lives **100% locally** in `%LOCALAPPDATA%\app.trelli.desktop\`:
 - **Clear Cache (Keep Logins):** Open *Settings → Storage & Backup* to inspect your exact disk footprint and wipe Chromium caches (`Cache`, `Code Cache`, `GPUCache`, `CacheStorage`) with 1 click — **cookies and logins are never touched**.
-- **Backup & Restore:** Export your entire setup (services, groups, themes, layouts, link rules, preferences) to a local `.json` file and restore it anytime on a new PC.
+- **Backup & Restore (Configuration Only):** Export your app configuration (services, groups, workspace presets, themes, layouts, link rules, and preferences) to a validated local `.json` file (max 2 MiB). **Cookies, logins, and WebView profiles are not included** in the JSON backup, and restoring a backup never deletes unrelated local login profiles.
 
 ---
 

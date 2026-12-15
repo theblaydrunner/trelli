@@ -243,7 +243,10 @@ mod tests {
     fn parses_common_messenger_titles() {
         assert_eq!(parse_unread_from_title("(3) WhatsApp"), 3);
         assert_eq!(parse_unread_from_title("(99+) Messenger"), 99);
-        assert_eq!(parse_unread_from_title("Inbox (12) - you@gmail.com - Gmail"), 12);
+        assert_eq!(
+            parse_unread_from_title("Inbox (12) - you@gmail.com - Gmail"),
+            12
+        );
         assert_eq!(parse_unread_from_title("[7] Telegram"), 7);
         assert_eq!(parse_unread_from_title("• Slack | General"), 1);
         assert_eq!(parse_unread_from_title("* Discord"), 1);

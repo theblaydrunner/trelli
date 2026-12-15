@@ -154,6 +154,28 @@ pub fn collect_ram_stats() -> RamStats {
     }
 }
 
+/// Returns Windows system memory load percentage (`0..=100`) from `GlobalMemoryStatusEx`.
+#[cfg(windows)]
+pub fn system_memory_load_percent() -> Option<u32> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    unsafe {
+        let mut ms = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if GlobalMemoryStatusEx(&mut ms).is_ok() {
+            Some(ms.dwMemoryLoad)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn system_memory_load_percent() -> Option<u32> {
+    None
+}
+
 /// Ask Windows to trim unused working-set pages across Trelli and its WebView2 child tree.
 /// Called after sleeping services or minimizing to tray so physical RAM drops promptly.
 #[cfg(windows)]

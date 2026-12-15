@@ -11,6 +11,7 @@ import {
 } from "./services";
 import { initIslandOverlayMode } from "./island";
 import { createMediaController } from "./media";
+import { compareSemver, escapeHtml, isTrustedReleaseUrl, safeCssHexColor } from "./sanitize";
 import { playNotificationSound } from "./sounds";
 import type {
   AppSettings,
@@ -21,9 +22,11 @@ import type {
   IconPack,
   LayoutMode,
   LinkRule,
+  PermissionState,
   RailItem,
   RamStats,
   ServiceInstance,
+  ServicePermissions,
   StorageStats,
   ThemeId,
   TileShape,
@@ -93,6 +96,9 @@ let state: AppStateSnapshot = {
     splitServiceId: null,
     showShortcutHints: true,
     confirmBeforeRemove: true,
+    workspacePresets: [],
+    memorySaverPreset: "balanced",
+    adaptiveMemorySaver: false,
   },
   dataDir: "",
   version: "1.2.0",
@@ -144,6 +150,14 @@ const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectEl
 const svcEditSleepCustomEl = document.getElementById("svc-edit-sleep-custom") as HTMLInputElement;
 const svcEditSleepMinEl = document.getElementById("svc-edit-sleep-min") as HTMLInputElement;
 const svcEditStartAsleepEl = document.getElementById("svc-edit-start-asleep") as HTMLInputElement;
+const svcEditKeepActiveEl = document.getElementById("svc-edit-keep-active") as HTMLInputElement;
+const svcPermMicEl = document.getElementById("svc-perm-mic") as HTMLSelectElement;
+const svcPermCamEl = document.getElementById("svc-perm-cam") as HTMLSelectElement;
+const svcPermClipEl = document.getElementById("svc-perm-clip") as HTMLSelectElement;
+const svcPermNotifEl = document.getElementById("svc-perm-notif") as HTMLSelectElement;
+const svcOriginGrantsListEl = document.getElementById("svc-origin-grants-list")!;
+const setMemPresetEl = document.getElementById("set-mem-preset")!;
+const setAdaptiveMemEl = document.getElementById("set-adaptive-mem") as HTMLInputElement;
 const setDefaultSleepEl = document.getElementById("set-default-sleep") as HTMLSelectElement;
 const svcEditGroupEl = document.getElementById("svc-edit-group") as HTMLInputElement;
 const svcEditDividerEl = document.getElementById("svc-edit-divider") as HTMLInputElement;
@@ -345,7 +359,8 @@ function renderWorkspaceSwitcher() {
   const groups = Array.from(
     new Set(state.services.map((s) => (s.group || "").trim()).filter(Boolean))
   );
-  if (groups.length === 0) {
+  const presets = state.settings.workspacePresets || [];
+  if (groups.length === 0 && presets.length === 0 && state.services.length < 2) {
     workspaceSwitcherEl.classList.add("hidden");
     workspaceSwitcherEl.innerHTML = "";
     return;
@@ -359,7 +374,7 @@ function renderWorkspaceSwitcher() {
     chip.type = "button";
     chip.className = "ws-chip" + (activeWs === value ? " active" : "");
     chip.textContent = label;
-    chip.title = value ? `Workspace: ${label}` : "Show all services";
+    chip.title = value ? `Workspace group: ${label}` : "Show all services";
     chip.addEventListener("click", async () => {
       state = await invoke<AppStateSnapshot>("set_workspace_profile", { group: value });
       renderSidebar();
@@ -367,10 +382,58 @@ function renderWorkspaceSwitcher() {
     return chip;
   };
 
-  workspaceSwitcherEl.appendChild(makeChip("All", null));
-  for (const g of groups) {
-    workspaceSwitcherEl.appendChild(makeChip(g, g));
+  if (groups.length > 0 || presets.length > 0) {
+    workspaceSwitcherEl.appendChild(makeChip("All", null));
+    for (const g of groups) {
+      workspaceSwitcherEl.appendChild(makeChip(g, g));
+    }
   }
+
+  for (const preset of presets) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "ws-chip";
+    chip.textContent = `★ ${preset.name}`;
+    chip.title = `Apply preset "${preset.name}" (right-click to delete)`;
+    chip.addEventListener("click", async () => {
+      state = await invoke<AppStateSnapshot>("apply_workspace_preset", { id: preset.id });
+      renderSidebar();
+    });
+    chip.addEventListener("contextmenu", async (e) => {
+      e.preventDefault();
+      if (confirm(`Delete workspace preset "${preset.name}"?`)) {
+        state = await invoke<AppStateSnapshot>("delete_workspace_preset", { id: preset.id });
+        renderSidebar();
+      }
+    });
+    workspaceSwitcherEl.appendChild(chip);
+  }
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "ws-chip";
+  saveBtn.textContent = "+ Preset";
+  saveBtn.title = "Save current group, active tab, split view & DND state as a named preset";
+  saveBtn.addEventListener("click", async () => {
+    const name = prompt("Save current workspace as preset (e.g. Deep Focus, Work, Social):")?.trim();
+    if (!name) return;
+    try {
+      state = await invoke<AppStateSnapshot>("save_workspace_preset", {
+        preset: {
+          id: "",
+          name,
+          group: state.settings.activeWorkspace ?? null,
+          activeServiceId: state.activeServiceId ?? null,
+          splitServiceId: state.settings.splitServiceId ?? null,
+          globalMute: state.settings.globalMute,
+        },
+      });
+      renderSidebar();
+    } catch (err) {
+      alert(String(err));
+    }
+  });
+  workspaceSwitcherEl.appendChild(saveBtn);
 }
 
 function isPausedNow(): boolean {
@@ -666,7 +729,8 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
     "service-item" +
     (svc.id === state.activeServiceId ? " active" : "") +
     (isSleeping ? " sleeping" : "");
-  btn.style.setProperty("--svc-color", svc.iconColor);
+  const safeColor = safeCssHexColor(svc.iconColor);
+  btn.style.setProperty("--svc-color", safeColor);
   btn.dataset.id = svc.id;
   btn.dataset.railKind = "service";
   btn.dataset.railId = svc.id;
@@ -683,13 +747,13 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
       ? `<span class="unread-badge${isMutedEffective ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
       : "";
   const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
-  const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
+  const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${escapeHtml(svc.emojiTag)}</span>` : "";
   const splitHtml =
     state.settings.splitServiceId === svc.id && state.activeServiceId !== svc.id
       ? `<span class="split-badge-pill" title="Pinned in Split-View">◫</span>`
       : "";
-  const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
-  btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${splitHtml}`;
+  const labelHtml = `<span class="service-pill-label">${escapeHtml(svc.name)}</span>`;
+  btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, safeColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${splitHtml}`;
 
   btn.addEventListener("click", () => {
     if (Date.now() < suppressRailClickUntil) return;
@@ -793,7 +857,7 @@ function renderSidebar() {
         folderSvcs.length > 0 && item.collapsed
           ? `<span class="rail-folder-count">${folderSvcs.length}</span>`
           : "";
-      folderBtn.innerHTML = `${folderSvg}<span class="service-pill-label">${item.name}</span>${unreadHtml}${countHtml}`;
+      folderBtn.innerHTML = `${folderSvg}<span class="service-pill-label">${escapeHtml(item.name)}</span>${unreadHtml}${countHtml}`;
 
       folderBtn.addEventListener("click", async () => {
         if (Date.now() < suppressRailClickUntil) return;
@@ -838,7 +902,7 @@ function renderQuickPicks() {
   SERVICE_CATALOG.filter((s) => s.featured).forEach((svc) => {
     const btn = document.createElement("button");
     btn.className = "quick-pick-btn";
-    btn.innerHTML = `<span class="dot" style="background:${svc.color}"></span><span>+ ${svc.name}</span>`;
+    btn.innerHTML = `<span class="dot" style="background:${safeCssHexColor(svc.color)}"></span><span>+ ${escapeHtml(svc.name)}</span>`;
     btn.addEventListener("click", () => {
       void addCatalogService(svc);
     });
@@ -878,12 +942,12 @@ function renderCatalog(filter = "") {
       const card = document.createElement("button");
       card.className = "catalog-card";
       card.innerHTML = `
-        <div class="catalog-icon" style="--svc-color:${svc.color}">
+        <div class="catalog-icon" style="--svc-color:${safeCssHexColor(svc.color)}">
           ${renderServiceGlyph(svc.id, svc.short)}
         </div>
         <div class="catalog-meta">
-          <div class="catalog-name">${svc.name}</div>
-          ${subText ? `<div class="catalog-sub ${count > 0 ? "added" : ""}">${subText}</div>` : ""}
+          <div class="catalog-name">${escapeHtml(svc.name)}</div>
+          ${subText ? `<div class="catalog-sub ${count > 0 ? "added" : ""}">${escapeHtml(subText)}</div>` : ""}
         </div>
       `;
       card.addEventListener("click", () => {
@@ -906,9 +970,98 @@ async function openAddModal() {
   searchInputEl.focus();
 }
 
+const recentPermOrigins = new Map<string, Array<{ origin: string; kind: string; decision: string }>>();
+let editingOriginGrants: ServicePermissions["originGrants"] = {};
+
+function renderOriginGrants(serviceId: string) {
+  svcOriginGrantsListEl.innerHTML = "";
+  const grantOrigins = Object.keys(editingOriginGrants);
+  const recent = recentPermOrigins.get(serviceId) ?? [];
+  const allOrigins = Array.from(new Set([...grantOrigins, ...recent.map((r) => r.origin)]));
+
+  if (allOrigins.length === 0) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.style.fontSize = "11.5px";
+    p.textContent = "No per-origin overrides or third-party requests recorded yet.";
+    svcOriginGrantsListEl.appendChild(p);
+    return;
+  }
+
+  for (const origin of allOrigins) {
+    const grant = editingOriginGrants[origin];
+    const lastReq = recent.find((r) => r.origin === origin);
+    const row = document.createElement("div");
+    row.className = "settings-svc-row";
+
+    const info = document.createElement("div");
+    info.style.minWidth = "0";
+    const title = document.createElement("div");
+    title.className = "catalog-name";
+    title.style.fontSize = "12px";
+    title.textContent = origin;
+    const sub = document.createElement("div");
+    sub.className = "settings-svc-url";
+    const summary = grant
+      ? Object.entries(grant)
+          .filter(([, v]) => Boolean(v))
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(" · ")
+      : lastReq
+        ? `Requested ${lastReq.kind} (${lastReq.decision})`
+        : "Default policy";
+    sub.textContent = summary || "Default policy";
+    info.appendChild(title);
+    info.appendChild(sub);
+
+    const actions = document.createElement("div");
+    actions.className = "svc-row-badges";
+    if (grant) {
+      const revokeBtn = document.createElement("button");
+      revokeBtn.type = "button";
+      revokeBtn.className = "danger-btn";
+      revokeBtn.textContent = "Revoke";
+      revokeBtn.addEventListener("click", () => {
+        delete editingOriginGrants[origin];
+        renderOriginGrants(serviceId);
+      });
+      actions.appendChild(revokeBtn);
+    } else if (lastReq) {
+      const allowBtn = document.createElement("button");
+      allowBtn.type = "button";
+      allowBtn.className = "ghost-btn";
+      allowBtn.textContent = "Allow";
+      allowBtn.addEventListener("click", () => {
+        editingOriginGrants[origin] = {
+          ...(editingOriginGrants[origin] || {}),
+          [lastReq.kind]: "allow",
+        };
+        renderOriginGrants(serviceId);
+      });
+      const denyBtn = document.createElement("button");
+      denyBtn.type = "button";
+      denyBtn.className = "danger-btn";
+      denyBtn.textContent = "Deny";
+      denyBtn.addEventListener("click", () => {
+        editingOriginGrants[origin] = {
+          ...(editingOriginGrants[origin] || {}),
+          [lastReq.kind]: "deny",
+        };
+        renderOriginGrants(serviceId);
+      });
+      actions.appendChild(allowBtn);
+      actions.appendChild(denyBtn);
+    }
+
+    row.appendChild(info);
+    row.appendChild(actions);
+    svcOriginGrantsListEl.appendChild(row);
+  }
+}
+
 function renderServiceEditorPreview(svc: ServiceInstance) {
-  svcPreviewTileEl.style.setProperty("--svc-color", editingColor);
-  const badgeHtml = editingEmoji ? `<span class="emoji-badge">${editingEmoji}</span>` : "";
+  svcPreviewTileEl.style.setProperty("--svc-color", safeCssHexColor(editingColor));
+  const badgeHtml = editingEmoji ? `<span class="emoji-badge">${escapeHtml(editingEmoji)}</span>` : "";
   svcPreviewTileEl.innerHTML = `${renderServiceGlyph(svc.catalogId, svc.iconLabel)}${badgeHtml}`;
   svcSelectedTagEl.textContent = editingEmoji ?? "—";
 }
@@ -946,6 +1099,20 @@ async function openServiceSettingsModal(serviceId: string) {
   }
   svcEditSleepMinEl.checked = Boolean(svc.sleepOnMinimize);
   svcEditStartAsleepEl.checked = Boolean(svc.startAsleep);
+  svcEditKeepActiveEl.checked = Boolean(svc.keepActiveForNotifications);
+  const perms: ServicePermissions = svc.permissions || {
+    microphone: "ask",
+    camera: "ask",
+    clipboardRead: "ask",
+    notifications: "allow",
+    originGrants: {},
+  };
+  svcPermMicEl.value = perms.microphone || "ask";
+  svcPermCamEl.value = perms.camera || "ask";
+  svcPermClipEl.value = perms.clipboardRead || "ask";
+  svcPermNotifEl.value = perms.notifications || "allow";
+  editingOriginGrants = JSON.parse(JSON.stringify(perms.originGrants || {}));
+  renderOriginGrants(svc.id);
   svcEditGroupEl.value = svc.group ?? "";
   svcEditDividerEl.checked = Boolean(svc.dividerAfter);
   svcEditCssEl.value = svc.customCss ?? "";
@@ -960,7 +1127,7 @@ async function openServiceSettingsModal(serviceId: string) {
   } catch {
     // keep raw url
   }
-  svcModalStatusEl.innerHTML = `<span class="status-dot"></span><span>Running · ${host}</span>`;
+  svcModalStatusEl.innerHTML = `<span class="status-dot"></span><span>Running · ${escapeHtml(host)}</span>`;
   svcEditNameEl.value = svc.name;
   renderServiceEditorPreview(svc);
 
@@ -1055,6 +1222,10 @@ function renderSettingsModal() {
   setSpellcheckEl.checked = state.settings.spellcheckEnabled !== false;
   setEcoModeEl.checked = Boolean(state.settings.ecoMode);
   setLazyStartupEl.checked = Boolean(state.settings.lazyStartup);
+  setAdaptiveMemEl.checked = Boolean(state.settings.adaptiveMemorySaver);
+  setMemPresetEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mem === (state.settings.memorySaverPreset || "balanced"));
+  });
   setGlobalHotkeyEl.checked = state.settings.globalHotkeyEnabled !== false;
   setAutoSleepWsEl.checked = Boolean(state.settings.autoSleepHiddenWorkspace);
   setSleepModeEl.querySelectorAll("button").forEach((b) => {
@@ -1144,30 +1315,30 @@ function renderSettingsModal() {
       const badgeHidden = Boolean(svc.hideBadge);
       row.innerHTML = `
         <div class="settings-svc-left">
-          <div class="catalog-icon" style="--svc-color:${svc.iconColor}">
+          <div class="catalog-icon" style="--svc-color:${safeCssHexColor(svc.iconColor)}">
             ${renderServiceGlyph(svc.catalogId, svc.iconLabel)}
           </div>
           <div style="min-width:0">
-            <div class="catalog-name">${svc.emojiTag ? `${svc.emojiTag} ` : ""}${svc.name}</div>
+            <div class="catalog-name">${svc.emojiTag ? `${escapeHtml(svc.emojiTag)} ` : ""}${escapeHtml(svc.name)}</div>
             <div class="settings-svc-url">${winOn ? "🔔 Windows alerts on" : "🔕 Windows alerts off"} · ${badgeHidden ? "Badge hidden" : "Badge shown"}</div>
           </div>
         </div>
         <div class="svc-row-badges" style="gap:10px">
           <label class="inline-check" title="Allow native Windows toast alerts from this app">
-            <input type="checkbox" data-win-notif="${svc.id}" ${winOn ? "checked" : ""} />
+            <input type="checkbox" class="js-win-notif" ${winOn ? "checked" : ""} />
             <span>Windows alerts</span>
           </label>
           <label class="inline-check" title="Permanently hide the 99+ unread badge & tray dot for this app">
-            <input type="checkbox" data-hide-badge="${svc.id}" ${badgeHidden ? "checked" : ""} />
+            <input type="checkbox" class="js-hide-badge" ${badgeHidden ? "checked" : ""} />
             <span>Hide badge</span>
           </label>
         </div>
       `;
-      row.querySelector<HTMLInputElement>(`[data-win-notif="${svc.id}"]`)!.addEventListener("change", async (e) => {
+      row.querySelector<HTMLInputElement>(".js-win-notif")!.addEventListener("change", async (e) => {
         const checked = (e.target as HTMLInputElement).checked;
         await quickUpdateServiceField(svc, { desktopNotifications: checked });
       });
-      row.querySelector<HTMLInputElement>(`[data-hide-badge="${svc.id}"]`)!.addEventListener("change", async (e) => {
+      row.querySelector<HTMLInputElement>(".js-hide-badge")!.addEventListener("change", async (e) => {
         const checked = (e.target as HTMLInputElement).checked;
         await quickUpdateServiceField(svc, { hideBadge: checked });
       });
@@ -1186,24 +1357,24 @@ function renderSettingsModal() {
       row.className = "settings-svc-row";
       row.innerHTML = `
         <div class="settings-svc-left">
-          <div class="catalog-icon" style="--svc-color:${svc.iconColor}">
+          <div class="catalog-icon" style="--svc-color:${safeCssHexColor(svc.iconColor)}">
             ${renderServiceGlyph(svc.catalogId, svc.iconLabel)}
           </div>
           <div style="min-width:0">
-            <div class="catalog-name">${svc.emojiTag ? `${svc.emojiTag} ` : ""}${svc.name}</div>
-            <div class="settings-svc-url">${isSleeping ? "🌙 Sleeping · " : ""}${svc.url}</div>
+            <div class="catalog-name">${svc.emojiTag ? `${escapeHtml(svc.emojiTag)} ` : ""}${escapeHtml(svc.name)}</div>
+            <div class="settings-svc-url">${isSleeping ? "🌙 Sleeping · " : ""}${escapeHtml(svc.url)}</div>
           </div>
         </div>
         <div class="svc-row-badges">
-          ${svc.group ? `<span class="group-pill-inline">${svc.group}</span>` : ""}
-          ${unread > 0 ? `<button class="unread-pill-inline" data-mark-read="${svc.id}" title="Click to mark as read">${unread} unread ×</button>` : ""}
-          <button class="ghost-btn" data-customize="${svc.id}">Customize</button>
+          ${svc.group ? `<span class="group-pill-inline">${escapeHtml(svc.group)}</span>` : ""}
+          ${unread > 0 ? `<button class="unread-pill-inline js-mark-read" title="Click to mark as read">${unread} unread ×</button>` : ""}
+          <button class="ghost-btn js-customize">Customize</button>
         </div>
       `;
-      row.querySelector(`[data-customize="${svc.id}"]`)!.addEventListener("click", () => {
+      row.querySelector(".js-customize")!.addEventListener("click", () => {
         void openServiceSettingsModal(svc.id);
       });
-      const markBtn = row.querySelector(`[data-mark-read="${svc.id}"]`);
+      const markBtn = row.querySelector(".js-mark-read");
       if (markBtn) {
         markBtn.addEventListener("click", () => {
           void invoke("mark_service_read", { id: svc.id });
@@ -1254,7 +1425,7 @@ function renderMenuItems(container: HTMLElement, items: MenuEntry[], flipSubmenu
       const trigger = document.createElement("button");
       trigger.className = "context-submenu-trigger";
       trigger.setAttribute("role", "menuitem");
-      trigger.innerHTML = `<span>${item.label ?? ""}</span><span style="opacity:0.65">▸</span>`;
+      trigger.innerHTML = `<span>${escapeHtml(item.label ?? "")}</span><span style="opacity:0.65">▸</span>`;
       trigger.addEventListener("click", (e) => {
         e.stopPropagation();
         wrap.classList.toggle("open");
@@ -1751,11 +1922,11 @@ async function refreshRamStats() {
       row.className = "settings-svc-row";
       row.innerHTML = `
         <div class="settings-svc-left">
-          <div class="catalog-icon" style="--svc-color:${svc.iconColor}">
-            ${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}
+          <div class="catalog-icon" style="--svc-color:${safeCssHexColor(svc.iconColor)}">
+            ${glyphFor(svc.catalogId, svc.iconLabel, safeCssHexColor(svc.iconColor))}
           </div>
           <div>
-            <div class="catalog-name">${svc.name}</div>
+            <div class="catalog-name">${escapeHtml(svc.name)}</div>
             <div class="settings-svc-url">${sleeping ? "🌙 Sleeping (0 MiB)" : "● Active WebView2"}</div>
           </div>
         </div>
@@ -1829,8 +2000,8 @@ function renderLinkRulesList() {
           : "Default Browser";
     row.innerHTML = `
       <div>
-        <div class="catalog-name">${rule.pattern}</div>
-        <div class="settings-svc-url">${desc}</div>
+        <div class="catalog-name">${escapeHtml(rule.pattern)}</div>
+        <div class="settings-svc-url">${escapeHtml(desc)}</div>
       </div>
       <button class="danger-btn">Remove</button>
     `;
@@ -1851,6 +2022,37 @@ setEcoModeEl.addEventListener("change", () => {
 });
 setLazyStartupEl.addEventListener("change", () => {
   void saveSettingsPatch({ lazyStartup: setLazyStartupEl.checked });
+});
+setAdaptiveMemEl.addEventListener("change", () => {
+  void saveSettingsPatch({
+    adaptiveMemorySaver: setAdaptiveMemEl.checked,
+    memorySaverPreset: setAdaptiveMemEl.checked ? "adaptive" : state.settings.memorySaverPreset,
+  });
+});
+setMemPresetEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const preset = btn.dataset.mem as "balanced" | "lazy-on-demand" | "adaptive" | undefined;
+    if (!preset) return;
+    if (preset === "balanced") {
+      void saveSettingsPatch({
+        memorySaverPreset: "balanced",
+        lazyStartup: false,
+        adaptiveMemorySaver: false,
+      });
+    } else if (preset === "lazy-on-demand") {
+      void saveSettingsPatch({
+        memorySaverPreset: "lazy-on-demand",
+        lazyStartup: true,
+        adaptiveMemorySaver: false,
+      });
+    } else {
+      void saveSettingsPatch({
+        memorySaverPreset: "adaptive",
+        lazyStartup: true,
+        adaptiveMemorySaver: true,
+      });
+    }
+  });
 });
 setNotifSoundEl.addEventListener("change", () => {
   void saveSettingsPatch({ notificationSound: setNotifSoundEl.value });
@@ -2040,6 +2242,14 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
           : Number(svcEditSleepEl.value) || 0,
       sleepOnMinimize: svcEditSleepMinEl.checked,
       startAsleep: svcEditStartAsleepEl.checked,
+      keepActiveForNotifications: svcEditKeepActiveEl.checked,
+      permissions: {
+        microphone: svcPermMicEl.value as PermissionState,
+        camera: svcPermCamEl.value as PermissionState,
+        clipboardRead: svcPermClipEl.value as PermissionState,
+        notifications: svcPermNotifEl.value as PermissionState,
+        originGrants: editingOriginGrants,
+      },
       group: svcEditGroupEl.value.trim() || null,
       dividerAfter: svcEditDividerEl.checked,
       customCss: svcEditCssEl.value,
@@ -2263,23 +2473,41 @@ let latestReleaseUrl = "https://github.com/theblaydrunner/trelli/releases/latest
 document.getElementById("btn-check-updates")!.addEventListener("click", async () => {
   updateStatusEl.textContent = "Checking GitHub Releases…";
   btnOpenReleasesEl.classList.add("hidden");
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 10000);
   try {
     const res = await fetch("https://api.github.com/repos/theblaydrunner/trelli/releases/latest", {
       headers: { Accept: "application/vnd.github+json" },
+      signal: controller.signal,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`GitHub API returned HTTP ${res.status}`);
     const data = (await res.json()) as { tag_name?: string; html_url?: string };
-    const latestTag = (data.tag_name ?? "").replace(/^v/i, "");
-    latestReleaseUrl = data.html_url || latestReleaseUrl;
+    const latestTag = (data.tag_name ?? "").replace(/^v/i, "").trim();
+    if (!latestTag) {
+      throw new Error("Release metadata did not include a valid version tag");
+    }
+    const candidateUrl = data.html_url ?? "";
+    latestReleaseUrl = isTrustedReleaseUrl(candidateUrl)
+      ? candidateUrl
+      : "https://github.com/theblaydrunner/trelli/releases/latest";
 
-    if (latestTag && latestTag !== state.version) {
+    const cmp = compareSemver(latestTag, state.version);
+    if (cmp > 0) {
       updateStatusEl.textContent = `New update available: v${latestTag} (you have v${state.version}).`;
       btnOpenReleasesEl.classList.remove("hidden");
+    } else if (cmp < 0) {
+      updateStatusEl.textContent = `You're running a newer build (v${state.version}) than the latest release (v${latestTag}).`;
     } else {
       updateStatusEl.textContent = `You're up to date (v${state.version}).`;
     }
   } catch (err) {
-    updateStatusEl.textContent = `Could not check for updates: ${String(err)}`;
+    if (err instanceof DOMException && err.name === "AbortError") {
+      updateStatusEl.textContent = "Update check timed out after 10 seconds. Check your internet connection.";
+    } else {
+      updateStatusEl.textContent = `Could not check for updates: ${String(err)}`;
+    }
+  } finally {
+    window.clearTimeout(timer);
   }
 });
 
@@ -2519,7 +2747,7 @@ function renderQuickResults(query = "") {
   items.forEach((it, idx) => {
     const row = document.createElement("button");
     row.className = "quick-row" + (idx === 0 ? " selected" : "");
-    row.innerHTML = `<span>${it.label}</span><span class="quick-row-sub">${it.sub}</span>`;
+    row.innerHTML = `<span>${escapeHtml(it.label)}</span><span class="quick-row-sub">${escapeHtml(it.sub)}</span>`;
     row.addEventListener("click", () => void it.run());
     quickResultsEl.appendChild(row);
   });
@@ -2686,6 +2914,21 @@ async function init() {
       addrUrlEl.value = event.payload.url;
     }
   });
+
+  // Track per-origin WebView2 permission requests for the Privacy & Permissions panel.
+  await listen<{ serviceId: string; origin: string; kind: string; decision: string }>(
+    "trelli://permission-request",
+    (event) => {
+      const { serviceId, origin, kind, decision } = event.payload;
+      const list = recentPermOrigins.get(serviceId) ?? [];
+      const filtered = list.filter((r) => !(r.origin === origin && r.kind === kind));
+      filtered.unshift({ origin, kind, decision });
+      recentPermOrigins.set(serviceId, filtered.slice(0, 16));
+      if (editingServiceId === serviceId && !modalServiceEl.classList.contains("hidden")) {
+        renderOriginGrants(serviceId);
+      }
+    }
+  );
 
   // Confirm quit dialog trigger from Rust when Confirm on Quit is enabled.
   await listen("trelli://confirm-quit", async () => {

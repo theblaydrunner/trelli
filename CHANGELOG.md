@@ -2,6 +2,26 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.13] - 2026-12-15
+### Security
+- **Custom CSS Validation & Sanitization (`src-tauri/src/config.rs`):** Rejects `@import`, `javascript:`, `expression(`, `behavior:`, `-moz-binding`, and `</style` breakouts in per-service `customCss` on both editing and backup import (unit-tested).
+- **Immediate Live Media-Stream Revocation (`src-tauri/src/webviews.rs`, `src-tauri/src/lib.rs`):** Tracks active `getUserMedia` audio/video tracks per WebView so switching Microphone or Camera to **Deny** in the Privacy & Permissions panel immediately stops active mic/camera tracks (`track.stop()`) without requiring a reload.
+- **Eliminated Stored XSS in Shell UI (`src/sanitize.ts`, `src/main.ts`, `src/island.ts`, `src/services.ts`):** Escaped all persisted/user-controlled strings (`name`, `emojiTag`, `group`, `url`, `iconLabel`, folder names, link rules, menu labels, Quick Switcher rows) and validated all dynamic CSS hex colors before DOM interpolation.
+- **Strict Backup Validation & Profile Path Containment (`src-tauri/src/config.rs`, `src-tauri/src/lib.rs`):** Validated the entire backup JSON (max 2 MiB, safe non-traversal service IDs, `http`/`https`-only URLs, hex colors, enum values, numeric ranges, link rules, workspace presets, and active/split references) before mutating state; added atomic Windows config replacement (`MoveFileExW`).
+- **Removed Shell Command Injection in External URL Launching (`src-tauri/src/webviews.rs`):** Replaced `cmd /C start` with shell-free Win32 `ShellExecuteW` + strict `http://`/`https://` URL validation and error propagation.
+- **Hostname-Only Link-Rule Matching (`src-tauri/src/webviews.rs`):** Fixed `match_link_rule` to match normalized hostnames (exact or bounded subdomain suffix) only, preventing query-string substring and lookalike-domain bypasses.
+- **Origin-Scoped WebView Permissions & Restrictive Shell CSP (`src-tauri/tauri.conf.json`, `src-tauri/src/webviews.rs`):** Defined a restrictive shell Content Security Policy (`security.csp`) and enforced strict origin checks in `PermissionRequested` so unrelated third-party/companion origins are never silently auto-granted mic, camera, clipboard, or notification permissions.
+
+### Added
+- **Per-Service Privacy & Permissions Panel:** Configure Microphone, Camera, Clipboard Read, and Native Notifications (`Allow`, `Ask`, `Deny`) per service with least-privilege defaults, live requesting-origin visibility, and per-origin Allow/Deny/Revoke controls.
+- **Workspace Presets:** Save and apply named workspace presets (group filter, active tab, optional split view, and DND state) directly from the workspace bar with graceful handling of removed services and call/notification safeguards.
+- **Memory-Saver Presets, Adaptive Pressure Policy & Keep-Active Toggle:** Added **Balanced / Load on Demand / Adaptive** presets, Windows memory-pressure hysteresis (`>= 82%` engage, `<= 72%` stand down), and per-service **Keep active for live notifications**.
+
+### Fixed
+- **Update Checker Semver, Timeout & URL Validation:** Replaced string-equality comparison with semantic version comparison (`compareSemver`), added a 10-second `AbortController` timeout, and validated release URLs against `https://github.com/theblaydrunner/trelli/releases`.
+- **Backup Restore Reconciliation:** Restoring a backup now safely closes stale WebViews for removed services (without deleting unrelated profiles/logins) and reconciles Windows startup, hotkey, media, and permission policies.
+- **Accurate Product Claims:** Updated UI and documentation for the curated ~50-domain ad/tracker blocker, configuration-only JSON backups, and measured-example RAM figures.
+
 ## [1.2.12] - 2026-12-15
 ### Fixed (Adversarial Security, Stability & Accuracy Hardening)
 - **Security — Strict Google Auth Domain Validation:** Fixed prefix-only `accounts.google.` check that could have matched lookalike domains like `accounts.google.attacker.com`; now strictly validated against `is_google_domain` with unit tests.

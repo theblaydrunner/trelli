@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { safeCssHexColor } from "./sanitize";
 import type { AppStateSnapshot } from "./types";
 
 export async function initIslandOverlayMode(
@@ -31,16 +32,17 @@ export async function initIslandOverlayMode(
       const isSleeping = state.sleepingIds.includes(svc.id);
       const isActive = svc.id === state.activeServiceId && !isSleeping;
       btn.className = `service-item${isActive ? " active" : ""}${isSleeping ? " sleeping" : ""}`;
-      btn.style.setProperty("--svc-color", svc.iconColor);
+      const safeColor = safeCssHexColor(svc.iconColor);
+      btn.style.setProperty("--svc-color", safeColor);
       btn.title = `${svc.name}${isSleeping ? " (Sleeping — click to wake)" : " (Middle-click to sleep)"}`;
 
-      const unread = state.unreadCounts[svc.id] || 0;
+      const unread = svc.hideBadge ? 0 : state.unreadCounts[svc.id] || 0;
       const badgeHtml =
         unread > 0
           ? `<span class="unread-badge${svc.muted ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
           : "";
       const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
-      btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${badgeHtml}${sleepHtml}`;
+      btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, safeColor)}${badgeHtml}${sleepHtml}`;
 
       btn.addEventListener("click", () => {
         void invoke("switch_service", { id: svc.id });

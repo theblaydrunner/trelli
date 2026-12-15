@@ -1,6 +1,6 @@
 [package]
 name = "trelli"
-version = "1.2.12"
+version = "1.2.13"
 description = "Ultra-lightweight, 100% local desktop messenger & web-app hub for Windows"
 authors = ["Trelli Contributors"]
 edition = "2021"
@@ -34,6 +34,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_ProcessStatus",
   "Win32_System_Threading",
+  "Win32_Storage_FileSystem",
 ] }
 
 [profile.release]

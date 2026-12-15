@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use url::Url;
 
-/// Lightweight, zero-overhead native Rust ad & tracker blocker inspired by uBlock Origin / EasyList.
-/// Runs at the WebView2 network layer before ad/tracker bytes are downloaded.
+/// Lightweight, zero-overhead native Rust ad & tracker domain blocker.
+/// Uses a curated static list of common ad/tracker domains at the WebView2 network layer
+/// (zero extension RAM overhead; not a full EasyList or cosmetic filter engine).
 #[derive(Clone)]
 pub struct AdBlocker {
     enabled: Arc<AtomicBool>,
@@ -160,18 +161,28 @@ mod tests {
 
     #[test]
     fn blocks_known_ad_and_tracker_domains() {
-        assert!(should_block_url("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"));
-        assert!(should_block_url("https://www.google-analytics.com/g/collect?v=2"));
-        assert!(should_block_url("https://securepubads.g.doubleclick.net/tag/js/gpt.js"));
+        assert!(should_block_url(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"
+        ));
+        assert!(should_block_url(
+            "https://www.google-analytics.com/g/collect?v=2"
+        ));
+        assert!(should_block_url(
+            "https://securepubads.g.doubleclick.net/tag/js/gpt.js"
+        ));
         assert!(should_block_url("https://cdn.taboola.com/libtrc/impl.js"));
-        assert!(should_block_url("https://static.hotjar.com/c/hotjar-123.js"));
+        assert!(should_block_url(
+            "https://static.hotjar.com/c/hotjar-123.js"
+        ));
     }
 
     #[test]
     fn never_blocks_core_messenger_or_auth_domains() {
         assert!(!should_block_url("https://web.whatsapp.com/"));
         assert!(!should_block_url("https://www.messenger.com/t/123"));
-        assert!(!should_block_url("https://messages.google.com/web/conversations"));
+        assert!(!should_block_url(
+            "https://messages.google.com/web/conversations"
+        ));
         assert!(!should_block_url("https://mail.google.com/mail/u/0/"));
         assert!(!should_block_url("https://accounts.google.com/v3/signin"));
         assert!(!should_block_url("https://www.instagram.com/direct/inbox/"));

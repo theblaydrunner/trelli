@@ -5,6 +5,32 @@ export type DarkModePolicy =
   | "force-light"
   | "force-dark";
 
+export type PermissionState = "allow" | "ask" | "deny";
+
+export interface OriginPermissions {
+  microphone?: PermissionState | null;
+  camera?: PermissionState | null;
+  clipboardRead?: PermissionState | null;
+  notifications?: PermissionState | null;
+}
+
+export interface ServicePermissions {
+  microphone: PermissionState;
+  camera: PermissionState;
+  clipboardRead: PermissionState;
+  notifications: PermissionState;
+  originGrants: Record<string, OriginPermissions>;
+}
+
+export interface WorkspacePreset {
+  id: string;
+  name: string;
+  group?: string | null;
+  activeServiceId?: string | null;
+  splitServiceId?: string | null;
+  globalMute: boolean;
+}
+
 export interface ServiceInstance {
   id: string;
   catalogId: string;
@@ -24,6 +50,8 @@ export interface ServiceInstance {
   autoSleepSeconds?: number | null;
   sleepOnMinimize: boolean;
   startAsleep: boolean;
+  keepActiveForNotifications: boolean;
+  permissions: ServicePermissions;
   isolatedProfile: boolean;
   group?: string | null;
   dividerAfter: boolean;
@@ -135,6 +163,9 @@ export interface AppSettings {
   splitServiceId?: string | null;
   showShortcutHints: boolean;
   confirmBeforeRemove: boolean;
+  workspacePresets: WorkspacePreset[];
+  memorySaverPreset: "balanced" | "lazy-on-demand" | "adaptive";
+  adaptiveMemorySaver: boolean;
 }
 
 export type RailItem =

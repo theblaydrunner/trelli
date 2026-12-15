@@ -6,8 +6,9 @@ mod webviews;
 
 use adblock::AdBlocker;
 use config::{
-    data_root, load_config, profile_dir, save_config, sync_windows_startup, AppConfig, AppSettings,
-    RailItem, ServiceInstance,
+    data_root, load_config, profile_dir, save_config, sync_windows_startup,
+    validate_and_normalize_backup_json, validate_and_normalize_config, validate_http_url,
+    AppConfig, AppSettings, RailItem, ServiceInstance, ServicePermissions, WorkspacePreset,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,6 @@ use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WindowEvent};
-use url::Url;
 use uuid::Uuid;
 use webviews::{LayoutMetrics, RuntimePolicies};
 
@@ -209,11 +209,13 @@ pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
                     })
                     .unwrap_or(false);
             let flash = increased && !svc_silenced && inner.config.settings.flash_taskbar_on_unread;
-            let sound = if increased && !svc_silenced && inner.config.settings.notification_sound != "none" {
-                Some(inner.config.settings.notification_sound.clone())
-            } else {
-                None
-            };
+            let sound =
+                if increased && !svc_silenced && inner.config.settings.notification_sound != "none"
+                {
+                    Some(inner.config.settings.notification_sound.clone())
+                } else {
+                    None
+                };
             (true, flash, sound)
         } else {
             (false, false, None)
@@ -379,7 +381,10 @@ pub fn toggle_main_window(app: &AppHandle) {
         let (services, active_id) = {
             let state = app.state::<AppState>();
             let inner = state.inner.lock().expect("state lock poisoned");
-            (inner.config.services.clone(), inner.config.active_service_id.clone())
+            (
+                inner.config.services.clone(),
+                inner.config.active_service_id.clone(),
+            )
         };
         if is_visible && !is_minimized {
             let _ = win.hide();
@@ -393,7 +398,11 @@ pub fn toggle_main_window(app: &AppHandle) {
             let _ = win.set_focus();
             if let Some(aid) = active_id {
                 if let Some(active_svc) = services.iter().find(|s| s.id == aid) {
-                    webviews::set_all_memory_target_low(app, std::slice::from_ref(active_svc), false);
+                    webviews::set_all_memory_target_low(
+                        app,
+                        std::slice::from_ref(active_svc),
+                        false,
+                    );
                 }
             }
             sync_island_from_state(app);
@@ -429,6 +438,8 @@ struct UpdateServicePayload {
     auto_sleep_seconds: Option<u32>,
     sleep_on_minimize: Option<bool>,
     start_asleep: Option<bool>,
+    keep_active_for_notifications: Option<bool>,
+    permissions: Option<ServicePermissions>,
     group: Option<String>,
     divider_after: Option<bool>,
     custom_css: Option<String>,
@@ -447,14 +458,15 @@ async fn add_service(
     payload: AddServicePayload,
 ) -> Result<AppStateSnapshot, String> {
     let trimmed_url = payload.url.trim();
-    let normalized_url = if trimmed_url.starts_with("http://") || trimmed_url.starts_with("https://")
-    {
-        trimmed_url.to_string()
-    } else {
-        format!("https://{trimmed_url}")
-    };
+    let normalized_url =
+        if trimmed_url.starts_with("http://") || trimmed_url.starts_with("https://") {
+            trimmed_url.to_string()
+        } else {
+            format!("https://{trimmed_url}")
+        };
 
-    Url::parse(&normalized_url).map_err(|e| format!("Please enter a valid URL: {e}"))?;
+    let parsed_url = validate_http_url(&normalized_url)?;
+    let normalized_url = parsed_url.to_string();
 
     let (service, services, active_id, split_id, sleeping, layout, policies, open_ext, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
@@ -482,6 +494,8 @@ async fn add_service(
             auto_sleep_seconds: None,
             sleep_on_minimize: false,
             start_asleep: false,
+            keep_active_for_notifications: false,
+            permissions: ServicePermissions::default(),
             isolated_profile: has_duplicate,
             group: None,
             divider_after: false,
@@ -489,7 +503,13 @@ async fn add_service(
         };
         inner.last_active.insert(service.id.clone(), Instant::now());
         if let Ok(mut map) = inner.policies.desktop_notifications.write() {
-            map.insert(service.id.clone(), service.desktop_notifications && !service.muted);
+            map.insert(
+                service.id.clone(),
+                service.desktop_notifications && !service.muted,
+            );
+        }
+        if let Ok(mut pmap) = inner.policies.service_permissions.write() {
+            pmap.insert(service.id.clone(), service.permissions.clone());
         }
         inner.config.services.push(service.clone());
         inner.config.reconcile_rail_items();
@@ -533,7 +553,17 @@ async fn switch_service(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppStateSnapshot, String> {
-    let (services, active_id, split_id, sleeping, overlay_open, layout, policies, open_ext, snapshot) = {
+    let (
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        overlay_open,
+        layout,
+        policies,
+        open_ext,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         if !inner.config.services.iter().any(|s| s.id == id) {
             return Err("Service not found".into());
@@ -588,7 +618,17 @@ async fn sleep_service(
     };
     sleep_webview_by_mode(&app, &id, &sleep_mode);
 
-    let (services, active_id, split_id, sleeping, overlay_open, layout, policies, open_ext, snapshot) = {
+    let (
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        overlay_open,
+        layout,
+        policies,
+        open_ext,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.sleeping_ids.insert(id.clone());
         if inner.config.settings.split_service_id.as_deref() == Some(id.as_str()) {
@@ -749,7 +789,15 @@ async fn update_service(
         return Err("Name cannot be empty".into());
     }
 
-    let (zoom_to_apply, dark_mode_to_apply, isolated_profile, custom_css_to_apply, allow_notif, snapshot) = {
+    let (
+        zoom_to_apply,
+        dark_mode_to_apply,
+        isolated_profile,
+        custom_css_to_apply,
+        perms_to_apply,
+        allow_notif,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         let globally_silenced = inner.is_globally_silenced();
         let svc = inner
@@ -791,28 +839,44 @@ async fn update_service(
         if let Some(sa) = payload.start_asleep {
             svc.start_asleep = sa;
         }
+        if let Some(ka) = payload.keep_active_for_notifications {
+            svc.keep_active_for_notifications = ka;
+        }
+        if let Some(perms) = payload.permissions {
+            svc.permissions = perms;
+        }
         svc.group = payload.group.filter(|g| !g.trim().is_empty());
         if let Some(div) = payload.divider_after {
             svc.divider_after = div;
         }
         if let Some(css) = payload.custom_css {
-            svc.custom_css = if css.trim().is_empty() { None } else { Some(css) };
+            if css.trim().is_empty() {
+                svc.custom_css = None;
+            } else {
+                config::validate_custom_css(&css)?;
+                svc.custom_css = Some(css);
+            }
         }
         let z = svc.zoom_factor;
         let dm = svc.dark_mode.clone();
         let iso = svc.isolated_profile;
         let css = svc.custom_css.clone();
+        let perms_clone = svc.permissions.clone();
         let allow_n = svc.desktop_notifications && !svc.muted && !globally_silenced;
         if let Ok(mut map) = inner.policies.desktop_notifications.write() {
             map.insert(payload.id.clone(), allow_n);
         }
+        if let Ok(mut pmap) = inner.policies.service_permissions.write() {
+            pmap.insert(payload.id.clone(), perms_clone.clone());
+        }
         save_config(&app, &inner.config)?;
-        (z, dm, iso, css, allow_n, inner.snapshot(&app))
+        (z, dm, iso, css, perms_clone, allow_n, inner.snapshot(&app))
     };
 
     let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
     webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply, isolated_profile);
     webviews::apply_service_custom_css(&app, &payload.id, custom_css_to_apply.as_deref());
+    webviews::apply_service_media_permissions(&app, &payload.id, &perms_to_apply);
     webviews::apply_service_desktop_notifications(&app, &payload.id, allow_notif);
     refresh_tray_and_badges(&app);
     Ok(snapshot)
@@ -896,7 +960,18 @@ async fn remove_service(
 ) -> Result<AppStateSnapshot, String> {
     webviews::close_service_webview(&app, &id);
 
-    let (was_isolated, services, active_id, split_id, sleeping, overlay_open, layout, policies, open_ext, snapshot) = {
+    let (
+        was_isolated,
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        overlay_open,
+        layout,
+        policies,
+        open_ext,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         let was_isolated = inner
             .config
@@ -910,6 +985,20 @@ async fn remove_service(
         inner.unread_counts.remove(&id);
         inner.sleeping_ids.remove(&id);
         inner.last_active.remove(&id);
+        if let Ok(mut map) = inner.policies.desktop_notifications.write() {
+            map.remove(&id);
+        }
+        if let Ok(mut pmap) = inner.policies.service_permissions.write() {
+            pmap.remove(&id);
+        }
+        for preset in &mut inner.config.settings.workspace_presets {
+            if preset.active_service_id.as_deref() == Some(id.as_str()) {
+                preset.active_service_id = None;
+            }
+            if preset.split_service_id.as_deref() == Some(id.as_str()) {
+                preset.split_service_id = None;
+            }
+        }
         if inner.config.settings.split_service_id.as_deref() == Some(id.as_str()) {
             inner.config.settings.split_service_id = None;
         }
@@ -979,10 +1068,30 @@ async fn update_settings(
 ) -> Result<AppStateSnapshot, String> {
     settings.sidebar_width = settings.sidebar_width.clamp(40.0, 110.0);
     settings.icon_size = settings.icon_size.clamp(24.0, 64.0);
+    for rule in &mut settings.link_rules {
+        rule.pattern = config::normalize_link_rule_host(&rule.pattern)?;
+    }
 
-    let (services, active_id, split_id, layout, custom_titlebar, always_on_top, launch_on_startup, start_minimized, spellcheck, mic_pref, cam_pref, spk_pref, snapshot) = {
+    let (
+        services,
+        active_id,
+        split_id,
+        layout,
+        custom_titlebar,
+        always_on_top,
+        launch_on_startup,
+        start_minimized,
+        spellcheck,
+        mic_pref,
+        cam_pref,
+        spk_pref,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
-        inner.policies.adblocker.set_enabled(settings.adblock_enabled);
+        inner
+            .policies
+            .adblocker
+            .set_enabled(settings.adblock_enabled);
         inner
             .policies
             .allow_media_calls
@@ -999,6 +1108,14 @@ async fn update_settings(
         }
         if let Ok(mut lr) = inner.policies.link_rules.write() {
             *lr = settings.link_rules.clone();
+        }
+        if let Ok(mut nmap) = inner.policies.desktop_notifications.write() {
+            for svc in &inner.config.services {
+                nmap.insert(
+                    svc.id.clone(),
+                    svc.desktop_notifications && !svc.muted && !settings.global_mute,
+                );
+            }
         }
         if let Ok(mut m) = inner.policies.preferred_mic_id.write() {
             *m = settings.preferred_mic_id.clone();
@@ -1041,7 +1158,13 @@ async fn update_settings(
         let _ = win.set_decorations(!custom_titlebar);
         let _ = win.set_always_on_top(always_on_top);
     }
-    webviews::resize_all(&app, &services, active_id.as_deref(), split_id.as_deref(), &layout);
+    webviews::resize_all(
+        &app,
+        &services,
+        active_id.as_deref(),
+        split_id.as_deref(),
+        &layout,
+    );
     webviews::apply_spellcheck_all(&app, &services, spellcheck);
     webviews::apply_media_prefs_all(
         &app,
@@ -1161,11 +1284,41 @@ async fn import_config_json(
     state: State<'_, AppState>,
     json: String,
 ) -> Result<AppStateSnapshot, String> {
-    let imported: AppConfig =
-        serde_json::from_str(&json).map_err(|e| format!("Invalid Trelli backup JSON: {e}"))?;
+    // Validate and normalize the complete backup BEFORE mutating live state or writing config.
+    let imported = validate_and_normalize_backup_json(&json)?;
 
-    let (services, active_id, split_id, sleeping, layout, policies, open_ext, custom_titlebar, always_on_top, snapshot) = {
+    let (
+        removed_ids,
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        layout,
+        policies,
+        open_ext,
+        custom_titlebar,
+        always_on_top,
+        launch_on_startup,
+        start_minimized,
+        spellcheck,
+        mic_pref,
+        cam_pref,
+        spk_pref,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
+        let new_ids: HashSet<String> = imported.services.iter().map(|s| s.id.clone()).collect();
+        let removed_ids: Vec<String> = inner
+            .config
+            .services
+            .iter()
+            .filter(|s| !new_ids.contains(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+
+        // Persist first so a disk error leaves in-memory state untouched
+        save_config(&app, &imported)?;
+
         inner
             .policies
             .adblocker
@@ -1196,11 +1349,48 @@ async fn import_config_json(
         if let Ok(mut s) = inner.policies.preferred_speaker_id.write() {
             *s = imported.settings.preferred_speaker_id.clone();
         }
+        if let Ok(mut nmap) = inner.policies.desktop_notifications.write() {
+            nmap.clear();
+            for svc in &imported.services {
+                nmap.insert(
+                    svc.id.clone(),
+                    svc.desktop_notifications && !svc.muted && !imported.settings.global_mute,
+                );
+            }
+        }
+        if let Ok(mut pmap) = inner.policies.service_permissions.write() {
+            pmap.clear();
+            for svc in &imported.services {
+                pmap.insert(svc.id.clone(), svc.permissions.clone());
+            }
+        }
+
         inner.config = imported;
-        inner.config.reconcile_rail_items();
+        inner.unread_counts.retain(|id, _| new_ids.contains(id));
         inner.sleeping_ids.clear();
-        save_config(&app, &inner.config)?;
+        inner.last_active.clear();
+        let now = Instant::now();
+        let svc_boot_info: Vec<(String, bool)> = inner
+            .config
+            .services
+            .iter()
+            .map(|s| (s.id.clone(), s.start_asleep))
+            .collect();
+        let lazy_boot = inner.config.settings.lazy_startup;
+        let active_boot = inner.config.active_service_id.clone();
+        let split_boot = inner.config.settings.split_service_id.clone();
+        for (sid, start_asleep) in svc_boot_info {
+            inner.last_active.insert(sid.clone(), now);
+            if (lazy_boot || start_asleep)
+                && active_boot.as_deref() != Some(sid.as_str())
+                && split_boot.as_deref() != Some(sid.as_str())
+            {
+                inner.sleeping_ids.insert(sid);
+            }
+        }
+
         (
+            removed_ids,
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
             inner.config.settings.split_service_id.clone(),
@@ -1210,10 +1400,21 @@ async fn import_config_json(
             inner.config.settings.open_external_in_browser,
             inner.config.settings.custom_titlebar,
             inner.config.settings.always_on_top,
+            inner.config.settings.launch_on_startup,
+            inner.config.settings.start_minimized,
+            inner.config.settings.spellcheck_enabled,
+            inner.config.settings.preferred_mic_id.clone(),
+            inner.config.settings.preferred_cam_id.clone(),
+            inner.config.settings.preferred_speaker_id.clone(),
             inner.snapshot(&app),
         )
     };
 
+    // Safely close stale WebViews for removed services WITHOUT deleting unrelated profiles or logins
+    for stale_id in removed_ids {
+        webviews::close_service_webview(&app, &stale_id);
+    }
+    let _ = sync_windows_startup(launch_on_startup, start_minimized);
     if let Some(win) = app.get_window("main") {
         let _ = win.set_decorations(!custom_titlebar);
         let _ = win.set_always_on_top(always_on_top);
@@ -1229,6 +1430,15 @@ async fn import_config_json(
         &policies,
         open_ext,
     );
+    webviews::apply_spellcheck_all(&app, &services, spellcheck);
+    webviews::apply_media_prefs_all(
+        &app,
+        &services,
+        mic_pref.as_deref(),
+        cam_pref.as_deref(),
+        spk_pref.as_deref(),
+    );
+    sync_island_from_state(&app);
     refresh_tray_and_badges(&app);
     Ok(snapshot)
 }
@@ -1242,8 +1452,7 @@ fn open_data_folder(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
-    webviews::open_external_clean(&url);
-    Ok(())
+    webviews::open_external_clean(&url)
 }
 
 #[tauri::command]
@@ -1273,9 +1482,20 @@ async fn set_split_service(
     state: State<'_, AppState>,
     id: Option<String>,
 ) -> Result<AppStateSnapshot, String> {
-    let (services, active_id, split_id, sleeping, overlay_open, layout, policies, open_ext, snapshot) = {
+    let (
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        overlay_open,
+        layout,
+        policies,
+        open_ext,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
-        let target = id.filter(|sid| inner.config.active_service_id.as_deref() != Some(sid.as_str()));
+        let target =
+            id.filter(|sid| inner.config.active_service_id.as_deref() != Some(sid.as_str()));
         if let Some(ref sid) = target {
             inner.sleeping_ids.remove(sid);
             inner.last_active.insert(sid.clone(), Instant::now());
@@ -1371,11 +1591,205 @@ async fn set_workspace_profile(
         }
     }
 
-    let (services, active_id, split_id, sleeping, overlay_open, layout, policies, open_ext, snapshot) = {
+    let (
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        overlay_open,
+        layout,
+        policies,
+        open_ext,
+        snapshot,
+    ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         for id in to_sleep {
             inner.sleeping_ids.insert(id);
         }
+        (
+            inner.config.services.clone(),
+            inner.config.active_service_id.clone(),
+            inner.config.settings.split_service_id.clone(),
+            inner.sleeping_ids.clone(),
+            inner.overlay_open,
+            inner.layout(),
+            inner.policies.clone(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(&app),
+        )
+    };
+
+    webviews::sync_visibility(
+        &app,
+        &services,
+        active_id.as_deref(),
+        split_id.as_deref(),
+        &sleeping,
+        overlay_open,
+        &layout,
+        &policies,
+        open_ext,
+    );
+    schedule_memory_trim();
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn save_workspace_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    preset: WorkspacePreset,
+) -> Result<AppStateSnapshot, String> {
+    let mut preset = preset;
+    preset.name = preset.name.trim().to_string();
+    if preset.name.is_empty() || preset.name.chars().count() > 60 {
+        return Err("Preset name must be between 1 and 60 characters".into());
+    }
+    if preset.id.trim().is_empty() {
+        preset.id = format!("ws-{}", Uuid::new_v4());
+    }
+    let snapshot = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        let mut candidate = inner.config.clone();
+        if let Some(existing) = candidate
+            .settings
+            .workspace_presets
+            .iter_mut()
+            .find(|p| p.id == preset.id)
+        {
+            *existing = preset;
+        } else {
+            candidate.settings.workspace_presets.push(preset);
+        }
+        validate_and_normalize_config(&mut candidate)?;
+        save_config(&app, &candidate)?;
+        inner.config = candidate;
+        inner.snapshot(&app)
+    };
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn delete_workspace_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppStateSnapshot, String> {
+    let snapshot = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner
+            .config
+            .settings
+            .workspace_presets
+            .retain(|p| p.id != id);
+        save_config(&app, &inner.config)?;
+        inner.snapshot(&app)
+    };
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn apply_workspace_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppStateSnapshot, String> {
+    let (preset, to_sleep, sleep_mode) = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        let preset = inner
+            .config
+            .settings
+            .workspace_presets
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| "Workspace preset not found".to_string())?;
+        let mut sleep_list = Vec::new();
+        if let Some(ref grp) = preset.group {
+            if inner.config.settings.auto_sleep_hidden_workspace {
+                for s in &inner.config.services {
+                    let matches = s
+                        .group
+                        .as_deref()
+                        .map(|g| g.eq_ignore_ascii_case(grp))
+                        .unwrap_or(false);
+                    if !matches
+                        && !s.keep_active_for_notifications
+                        && !inner.sleeping_ids.contains(&s.id)
+                    {
+                        sleep_list.push(s.id.clone());
+                    }
+                }
+            }
+        }
+        (preset, sleep_list, inner.config.settings.sleep_mode.clone())
+    };
+
+    let mut actually_slept = Vec::new();
+    for sid in to_sleep {
+        if webviews::is_service_playing_audio(&app, &sid) {
+            continue;
+        }
+        sleep_webview_by_mode(&app, &sid, &sleep_mode);
+        actually_slept.push(sid);
+    }
+
+    let (
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        overlay_open,
+        layout,
+        policies,
+        open_ext,
+        snapshot,
+    ) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        for sid in actually_slept {
+            inner.sleeping_ids.insert(sid);
+        }
+        inner.config.settings.active_workspace = preset.group.clone();
+        inner.config.settings.global_mute = preset.global_mute;
+
+        let valid_active = preset
+            .active_service_id
+            .filter(|aid| inner.config.services.iter().any(|s| s.id == *aid))
+            .or_else(|| {
+                preset.group.as_deref().and_then(|grp| {
+                    inner
+                        .config
+                        .services
+                        .iter()
+                        .find(|s| {
+                            s.group
+                                .as_deref()
+                                .map(|g| g.eq_ignore_ascii_case(grp))
+                                .unwrap_or(false)
+                        })
+                        .map(|s| s.id.clone())
+                })
+            });
+        if let Some(aid) = valid_active {
+            inner.sleeping_ids.remove(&aid);
+            inner.last_active.insert(aid.clone(), Instant::now());
+            inner.config.active_service_id = Some(aid);
+        }
+
+        let valid_split = preset.split_service_id.filter(|sid| {
+            inner.config.active_service_id.as_deref() != Some(sid.as_str())
+                && inner.config.services.iter().any(|s| s.id == *sid)
+        });
+        if let Some(ref sid) = valid_split {
+            inner.sleeping_ids.remove(sid);
+            inner.last_active.insert(sid.clone(), Instant::now());
+        }
+        inner.config.settings.split_service_id = valid_split;
+
+        save_config(&app, &inner.config)?;
         (
             inner.config.services.clone(),
             inner.config.active_service_id.clone(),
@@ -1426,9 +1840,7 @@ async fn jump_next_unread(
             (0..svcs.len())
                 .map(|offset| &svcs[(start + offset) % svcs.len()])
                 .find(|s| {
-                    !s.hide_badge
-                        && !s.muted
-                        && *inner.unread_counts.get(&s.id).unwrap_or(&0) > 0
+                    !s.hide_badge && !s.muted && *inner.unread_counts.get(&s.id).unwrap_or(&0) > 0
                 })
                 .map(|s| s.id.clone())
         }
@@ -1517,15 +1929,17 @@ pub fn run() {
             let open_ext = config.settings.open_external_in_browser;
             let custom_titlebar = config.settings.custom_titlebar;
             let always_on_top = config.settings.always_on_top;
-            let start_minimized = config.settings.start_minimized
-                || std::env::args().any(|a| a == "--minimized");
+            let start_minimized =
+                config.settings.start_minimized || std::env::args().any(|a| a == "--minimized");
             let lazy_startup = config.settings.lazy_startup;
             let mut notif_map = HashMap::new();
+            let mut perms_map = HashMap::new();
             for s in &services {
                 notif_map.insert(
                     s.id.clone(),
                     s.desktop_notifications && !s.muted && !config.settings.global_mute,
                 );
+                perms_map.insert(s.id.clone(), s.permissions.clone());
             }
             let policies = RuntimePolicies {
                 adblocker: AdBlocker::new(config.settings.adblock_enabled),
@@ -1539,6 +1953,7 @@ pub fn run() {
                     config.settings.preferred_speaker_id.clone(),
                 )),
                 desktop_notifications: Arc::new(RwLock::new(notif_map)),
+                service_permissions: Arc::new(RwLock::new(perms_map)),
             };
             let layout = LayoutMetrics {
                 sidebar_width: config.effective_sidebar_width(),
@@ -1584,12 +1999,28 @@ pub fn run() {
             stats::start_global_hotkey_listener(handle.clone(), hotkey_enabled);
 
             // System Tray
-            let show_item = MenuItem::with_id(app, "tray-show", "Show / Hide Trelli", true, None::<&str>)?;
-            let pause_item = MenuItem::with_id(app, "tray-pause", "Pause Notifications (1h)", true, None::<&str>)?;
-            let mute_item = MenuItem::with_id(app, "tray-mute", "Toggle Mute All (DND)", true, None::<&str>)?;
+            let show_item =
+                MenuItem::with_id(app, "tray-show", "Show / Hide Trelli", true, None::<&str>)?;
+            let pause_item = MenuItem::with_id(
+                app,
+                "tray-pause",
+                "Pause Notifications (1h)",
+                true,
+                None::<&str>,
+            )?;
+            let mute_item = MenuItem::with_id(
+                app,
+                "tray-mute",
+                "Toggle Mute All (DND)",
+                true,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "tray-quit", "Quit Trelli", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &pause_item, &mute_item, &sep, &quit_item])?;
+            let tray_menu = Menu::with_items(
+                app,
+                &[&show_item, &pause_item, &mute_item, &sep, &quit_item],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&tray_menu)
@@ -1691,7 +2122,9 @@ pub fn run() {
                 let evt_handle = handle.clone();
                 let save_seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
                 main_win.on_window_event(move |event| match event {
-                    WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    WindowEvent::Moved(_)
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. } => {
                         let state = evt_handle.state::<AppState>();
                         let (svcs, active_id, split_id, metrics, should_save) = {
                             let mut inner = state.inner.lock().expect("state lock poisoned");
@@ -1732,7 +2165,12 @@ pub fn run() {
                                 std::thread::sleep(Duration::from_millis(500));
                                 if seq_ref.load(Ordering::SeqCst) == seq {
                                     let st = h.state::<AppState>();
-                                    let cfg = st.inner.lock().expect("state lock poisoned").config.clone();
+                                    let cfg = st
+                                        .inner
+                                        .lock()
+                                        .expect("state lock poisoned")
+                                        .config
+                                        .clone();
                                     let _ = save_config(&h, &cfg);
                                 }
                             });
@@ -1780,65 +2218,123 @@ pub fn run() {
                 });
             }
 
-            // Lightweight idle auto-sleep reaper (5s resolution for seconds-accurate timers, 0% CPU)
+            // Lightweight idle auto-sleep reaper (5s resolution, 0% CPU)
+            // + Adaptive Memory-Saver with hysteresis (engages >= 82% RAM load, stands down <= 72%)
             let reaper_handle = handle.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(5));
-                let to_sleep: Vec<String> = {
-                    let state = reaper_handle.state::<AppState>();
-                    let inner = state.inner.lock().expect("state lock poisoned");
-                    let now = Instant::now();
-                    let global_default = inner.config.settings.default_auto_sleep_seconds;
-                    inner
-                        .config
-                        .services
-                        .iter()
-                        .filter(|s| {
-                            let Some(secs) = effective_auto_sleep_secs(s, global_default) else {
-                                return false;
-                            };
-                            if inner.sleeping_ids.contains(&s.id)
-                                || inner.config.active_service_id.as_deref() == Some(s.id.as_str())
-                                || inner.config.settings.split_service_id.as_deref()
-                                    == Some(s.id.as_str())
-                            {
-                                return false;
-                            }
-                            inner
-                                .last_active
-                                .get(&s.id)
-                                .map(|t| now.duration_since(*t) >= Duration::from_secs(u64::from(secs)))
-                                .unwrap_or(false)
-                        })
-                        .map(|s| s.id.clone())
-                        .collect()
-                };
-
-                if !to_sleep.is_empty() {
-                    let sleep_mode = {
+            std::thread::spawn(move || {
+                let mut adaptive_active = false;
+                let mut last_adaptive_sleep = Instant::now() - Duration::from_secs(60);
+                loop {
+                    std::thread::sleep(Duration::from_secs(5));
+                    let (to_sleep, adaptive_candidate, sleep_mode) = {
                         let state = reaper_handle.state::<AppState>();
                         let inner = state.inner.lock().expect("state lock poisoned");
-                        inner.config.settings.sleep_mode.clone()
-                    };
-                    let mut actually_slept = Vec::new();
-                    for id in to_sleep {
-                        // Audio guardrail: NEVER auto-sleep a service currently playing audio or in a call!
-                        if webviews::is_service_playing_audio(&reaper_handle, &id) {
-                            continue;
-                        }
-                        sleep_webview_by_mode(&reaper_handle, &id, &sleep_mode);
-                        actually_slept.push(id);
-                    }
-                    if !actually_slept.is_empty() {
-                        {
-                            let state = reaper_handle.state::<AppState>();
-                            let mut inner = state.inner.lock().expect("state lock poisoned");
-                            for id in actually_slept {
-                                inner.sleeping_ids.insert(id);
+                        let now = Instant::now();
+                        let global_default = inner.config.settings.default_auto_sleep_seconds;
+                        let idle_list: Vec<String> = inner
+                            .config
+                            .services
+                            .iter()
+                            .filter(|s| {
+                                let Some(secs) = effective_auto_sleep_secs(s, global_default)
+                                else {
+                                    return false;
+                                };
+                                if inner.sleeping_ids.contains(&s.id)
+                                    || inner.config.active_service_id.as_deref()
+                                        == Some(s.id.as_str())
+                                    || inner.config.settings.split_service_id.as_deref()
+                                        == Some(s.id.as_str())
+                                {
+                                    return false;
+                                }
+                                inner
+                                    .last_active
+                                    .get(&s.id)
+                                    .map(|t| {
+                                        now.duration_since(*t)
+                                            >= Duration::from_secs(u64::from(secs))
+                                    })
+                                    .unwrap_or(false)
+                            })
+                            .map(|s| s.id.clone())
+                            .collect();
+
+                        // Adaptive memory-saver with hysteresis: engage >= 82%, release <= 72%
+                        let mut adaptive_pick: Option<String> = None;
+                        if inner.config.settings.adaptive_memory_saver {
+                            if let Some(load) = stats::system_memory_load_percent() {
+                                if load >= 82 {
+                                    adaptive_active = true;
+                                } else if load <= 72 {
+                                    adaptive_active = false;
+                                }
                             }
+                            if adaptive_active
+                                && now.duration_since(last_adaptive_sleep)
+                                    >= Duration::from_secs(30)
+                            {
+                                adaptive_pick = inner
+                                    .config
+                                    .services
+                                    .iter()
+                                    .filter(|s| {
+                                        !s.keep_active_for_notifications
+                                            && !inner.sleeping_ids.contains(&s.id)
+                                            && !idle_list.contains(&s.id)
+                                            && inner.config.active_service_id.as_deref()
+                                                != Some(s.id.as_str())
+                                            && inner.config.settings.split_service_id.as_deref()
+                                                != Some(s.id.as_str())
+                                    })
+                                    .min_by_key(|s| {
+                                        inner.last_active.get(&s.id).copied().unwrap_or(now)
+                                    })
+                                    .map(|s| s.id.clone());
+                            }
+                        } else {
+                            adaptive_active = false;
                         }
-                        schedule_memory_trim();
-                        refresh_tray_and_badges(&reaper_handle);
+
+                        (
+                            idle_list,
+                            adaptive_pick,
+                            inner.config.settings.sleep_mode.clone(),
+                        )
+                    };
+
+                    let mut candidates = to_sleep;
+                    let used_adaptive = if let Some(aid) = adaptive_candidate {
+                        candidates.push(aid);
+                        true
+                    } else {
+                        false
+                    };
+
+                    if !candidates.is_empty() {
+                        let mut actually_slept = Vec::new();
+                        for id in candidates {
+                            // Audio guardrail: NEVER auto-sleep a service currently playing audio or in a call!
+                            if webviews::is_service_playing_audio(&reaper_handle, &id) {
+                                continue;
+                            }
+                            sleep_webview_by_mode(&reaper_handle, &id, &sleep_mode);
+                            actually_slept.push(id);
+                        }
+                        if !actually_slept.is_empty() {
+                            if used_adaptive {
+                                last_adaptive_sleep = Instant::now();
+                            }
+                            {
+                                let state = reaper_handle.state::<AppState>();
+                                let mut inner = state.inner.lock().expect("state lock poisoned");
+                                for id in actually_slept {
+                                    inner.sleeping_ids.insert(id);
+                                }
+                            }
+                            schedule_memory_trim();
+                            refresh_tray_and_badges(&reaper_handle);
+                        }
                     }
                 }
             });
@@ -1894,6 +2390,9 @@ pub fn run() {
             clear_app_cache,
             set_split_service,
             set_workspace_profile,
+            save_workspace_preset,
+            delete_workspace_preset,
+            apply_workspace_preset,
             jump_next_unread,
             pick_download_dir,
             set_island_offset,

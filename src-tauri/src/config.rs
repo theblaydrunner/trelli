@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
@@ -8,6 +10,73 @@ pub const DEFAULT_ICON_SIZE: f64 = 42.0;
 pub const CUSTOM_TITLEBAR_HEIGHT: f64 = 36.0;
 pub const ADDRESS_BAR_HEIGHT: f64 = 34.0;
 pub const EXPANDED_SIDEBAR_WIDTH: f64 = 196.0;
+pub const MAX_BACKUP_JSON_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginPermissions {
+    #[serde(default)]
+    pub microphone: Option<String>,
+    #[serde(default)]
+    pub camera: Option<String>,
+    #[serde(default)]
+    pub clipboard_read: Option<String>,
+    #[serde(default)]
+    pub notifications: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServicePermissions {
+    /// `"allow"` | `"ask"` | `"deny"` (default `"ask"` for least privilege)
+    #[serde(default = "default_perm_ask")]
+    pub microphone: String,
+    #[serde(default = "default_perm_ask")]
+    pub camera: String,
+    #[serde(default = "default_perm_ask")]
+    pub clipboard_read: String,
+    /// `"allow"` | `"ask"` | `"deny"` (default `"allow"` to preserve live chat alerts)
+    #[serde(default = "default_perm_allow")]
+    pub notifications: String,
+    /// Explicit per-origin permission overrides (key: normalized `scheme://host[:port]`)
+    #[serde(default)]
+    pub origin_grants: HashMap<String, OriginPermissions>,
+}
+
+fn default_perm_ask() -> String {
+    "ask".to_string()
+}
+
+fn default_perm_allow() -> String {
+    "allow".to_string()
+}
+
+impl Default for ServicePermissions {
+    fn default() -> Self {
+        Self {
+            microphone: default_perm_ask(),
+            camera: default_perm_ask(),
+            clipboard_read: default_perm_ask(),
+            notifications: default_perm_allow(),
+            origin_grants: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspacePreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub active_service_id: Option<String>,
+    #[serde(default)]
+    pub split_service_id: Option<String>,
+    #[serde(default)]
+    pub global_mute: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +118,12 @@ pub struct ServiceInstance {
     /// Start this service asleep (0 MiB) when Trelli launches; wakes cleanly on click.
     #[serde(default)]
     pub start_asleep: bool,
+    /// Keep this service warm for live background notifications (excluded from adaptive memory-saver sleep).
+    #[serde(default)]
+    pub keep_active_for_notifications: bool,
+    /// Per-service and per-origin privacy/permission controls (mic, cam, clipboard, notifications).
+    #[serde(default)]
+    pub permissions: ServicePermissions,
     /// When true, uses a dedicated WebView2 data_directory (for 2nd+ accounts of the same service).
     /// When false, shares the single low-RAM WebView2 engine (~50% less RAM across unique apps).
     #[serde(default)]
@@ -206,6 +281,15 @@ pub struct AppSettings {
     pub show_shortcut_hints: bool,
     #[serde(default = "default_true")]
     pub confirm_before_remove: bool,
+    /// Named workspace presets combining group filter, active tab, optional split view & DND state.
+    #[serde(default)]
+    pub workspace_presets: Vec<WorkspacePreset>,
+    /// Memory-saver preset: `"balanced"` | `"lazy-on-demand"` | `"adaptive"`
+    #[serde(default = "default_memory_saver_preset")]
+    pub memory_saver_preset: String,
+    /// When true, monitors Windows memory pressure with hysteresis to move eligible inactive tabs to sleep.
+    #[serde(default)]
+    pub adaptive_memory_saver: bool,
 }
 
 fn default_true() -> bool {
@@ -276,6 +360,10 @@ fn default_sleep_mode() -> String {
     "deep".to_string()
 }
 
+fn default_memory_saver_preset() -> String {
+    "balanced".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -340,6 +428,9 @@ impl Default for AppSettings {
             window_maximized: false,
             show_shortcut_hints: true,
             confirm_before_remove: true,
+            workspace_presets: Vec::new(),
+            memory_saver_preset: default_memory_saver_preset(),
+            adaptive_memory_saver: false,
         }
     }
 }
@@ -384,7 +475,8 @@ impl AppConfig {
 
         if self.rail_items.is_empty() {
             for (idx, svc) in self.services.iter().enumerate() {
-                self.rail_items.push(RailItem::Service { id: svc.id.clone() });
+                self.rail_items
+                    .push(RailItem::Service { id: svc.id.clone() });
                 if svc.divider_after {
                     self.rail_items.push(RailItem::Separator {
                         id: format!("sep-migrated-{idx}"),
@@ -485,8 +577,425 @@ pub fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_root(app)?.join("config.json"))
 }
 
+/// Validates that a service ID is safe to use as a single directory component under `profiles/`.
+/// Allows UUIDs and legacy alphanumeric IDs (e.g. `"abc"`, `"svc-123"`) while blocking traversal,
+/// path separators, reserved Windows device names, and the `"shared"` profile folder name.
+pub fn is_safe_service_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 128 {
+        return false;
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return false;
+    }
+    let upper = id.to_ascii_uppercase();
+    !(upper == "SHARED"
+        || matches!(
+            upper.as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        ))
+}
+
+pub fn is_valid_hex_color(color: &str) -> bool {
+    let bytes = color.as_bytes();
+    if bytes.first() != Some(&b'#') {
+        return false;
+    }
+    let hex = &bytes[1..];
+    (hex.len() == 3 || hex.len() == 6) && hex.iter().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn validate_http_url(raw: &str) -> Result<url::Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("URL must be between 1 and 2048 characters".into());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("URL contains invalid control characters".into());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|e| format!("Invalid URL '{trimmed}': {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => {
+            return Err(format!(
+                "Unsupported URL scheme '{other}:' — only http:// and https:// are allowed"
+            ))
+        }
+    }
+    if parsed.host_str().map(|h| h.is_empty()).unwrap_or(true) {
+        return Err("URL must include a valid hostname".into());
+    }
+    Ok(parsed)
+}
+
+/// Normalizes and validates a hostname-only link rule pattern (e.g. `zoom.us`, `docs.google.com`).
+pub fn normalize_link_rule_host(raw: &str) -> Result<String, String> {
+    let mut s = raw.trim().to_ascii_lowercase();
+    if let Some(rest) = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+    {
+        s = rest.to_string();
+    }
+    if let Some((before_slash, _)) = s.split_once('/') {
+        s = before_slash.to_string();
+    }
+    if let Some((before_port, _)) = s.split_once(':') {
+        s = before_port.to_string();
+    }
+    s = s.trim_start_matches("*.").trim_matches('.').to_string();
+    if s.is_empty() || s.len() > 253 {
+        return Err("Link rule domain must be a valid hostname (e.g. zoom.us)".into());
+    }
+    if !s.contains('.') && s != "localhost" {
+        return Err(format!(
+            "Link rule pattern '{raw}' must be a hostname (e.g. zoom.us)"
+        ));
+    }
+    if !s
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        || s.contains("..")
+    {
+        return Err(format!(
+            "Link rule pattern '{raw}' contains invalid hostname characters"
+        ));
+    }
+    Ok(s)
+}
+
+pub fn validate_custom_css(css: &str) -> Result<(), String> {
+    if css.len() > 32_768 {
+        return Err("Custom CSS exceeds 32 KiB limit".into());
+    }
+    let lower = css.to_ascii_lowercase();
+    for forbidden in [
+        "@import",
+        "javascript:",
+        "expression(",
+        "behavior:",
+        "-moz-binding",
+        "</style",
+    ] {
+        if lower.contains(forbidden) {
+            return Err(format!(
+                "Custom CSS contains disallowed construct '{forbidden}'"
+            ));
+        }
+    }
+    Ok(())
+}
+fn is_valid_perm_state(s: &str) -> bool {
+    matches!(s, "allow" | "ask" | "deny")
+}
+
+pub fn validate_and_normalize_config(cfg: &mut AppConfig) -> Result<(), String> {
+    if cfg.services.len() > 100 {
+        return Err("Backup exceeds maximum of 100 services".into());
+    }
+    if cfg.rail_items.len() > 300 {
+        return Err("Backup exceeds maximum of 300 sidebar items".into());
+    }
+
+    let mut seen_ids = HashSet::new();
+    for svc in &mut cfg.services {
+        if !is_safe_service_id(&svc.id) {
+            return Err(format!(
+                "Invalid or unsafe service ID '{}' (only letters, numbers, '-' and '_' allowed)",
+                svc.id
+            ));
+        }
+        if !seen_ids.insert(svc.id.clone()) {
+            return Err(format!("Duplicate service ID '{}'", svc.id));
+        }
+        let name = svc.name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(format!(
+                "Service '{}' must have a name between 1 and 80 characters",
+                svc.id
+            ));
+        }
+        svc.name = name;
+        let parsed = validate_http_url(&svc.url)?;
+        svc.url = parsed.to_string();
+
+        if !is_valid_hex_color(&svc.icon_color) {
+            return Err(format!(
+                "Service '{}' has invalid hex color '{}'",
+                svc.name, svc.icon_color
+            ));
+        }
+        if svc.icon_label.chars().count() > 8 {
+            svc.icon_label = svc.icon_label.chars().take(8).collect();
+        }
+        if let Some(ref tag) = svc.emoji_tag {
+            if tag.chars().count() > 16 {
+                return Err(format!("Service '{}' emoji tag is too long", svc.name));
+            }
+        }
+        if let Some(ref g) = svc.group {
+            if g.chars().count() > 40 {
+                return Err(format!("Service '{}' group name is too long", svc.name));
+            }
+        }
+        if let Some(ref css) = svc.custom_css {
+            validate_custom_css(css).map_err(|e| format!("Service '{}': {e}", svc.name))?;
+        }
+        if !svc.zoom_factor.is_finite() || !(0.5..=2.0).contains(&svc.zoom_factor) {
+            return Err(format!(
+                "Service '{}' zoomFactor must be between 0.5 and 2.0",
+                svc.name
+            ));
+        }
+        if !matches!(
+            svc.dark_mode.as_str(),
+            "system" | "native-light" | "native-dark" | "force-light" | "force-dark"
+        ) {
+            return Err(format!(
+                "Service '{}' has invalid darkMode '{}'",
+                svc.name, svc.dark_mode
+            ));
+        }
+        if !is_valid_perm_state(&svc.permissions.microphone)
+            || !is_valid_perm_state(&svc.permissions.camera)
+            || !is_valid_perm_state(&svc.permissions.clipboard_read)
+            || !is_valid_perm_state(&svc.permissions.notifications)
+        {
+            return Err(format!(
+                "Service '{}' has invalid permission state (expected allow, ask, or deny)",
+                svc.name
+            ));
+        }
+        if svc.permissions.origin_grants.len() > 32 {
+            return Err(format!(
+                "Service '{}' exceeds maximum of 32 per-origin permission overrides",
+                svc.name
+            ));
+        }
+        for (origin, grant) in &svc.permissions.origin_grants {
+            validate_http_url(origin)?;
+            for opt in [
+                grant.microphone.as_deref(),
+                grant.camera.as_deref(),
+                grant.clipboard_read.as_deref(),
+                grant.notifications.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if !is_valid_perm_state(opt) {
+                    return Err(format!(
+                        "Service '{}' origin '{}' has invalid permission state '{}'",
+                        svc.name, origin, opt
+                    ));
+                }
+            }
+        }
+    }
+
+    // Validate settings enums & numeric ranges
+    let s = &mut cfg.settings;
+    if !s.sidebar_width.is_finite() || !(36.0..=260.0).contains(&s.sidebar_width) {
+        return Err("sidebarWidth out of valid range (36..260)".into());
+    }
+    if !s.icon_size.is_finite() || !(20.0..=72.0).contains(&s.icon_size) {
+        return Err("iconSize out of valid range (20..72)".into());
+    }
+    if !s.icon_gap.is_finite() || !(0.0..=32.0).contains(&s.icon_gap) {
+        return Err("iconGap out of valid range (0..32)".into());
+    }
+    if !s.island_offset_pct.is_finite() || !(0.0..=100.0).contains(&s.island_offset_pct) {
+        return Err("islandOffsetPct out of valid range (0..100)".into());
+    }
+    if !matches!(
+        s.layout_mode.as_str(),
+        "vertical-left"
+            | "vertical-right"
+            | "horizontal-top"
+            | "horizontal-bottom"
+            | "floating-island"
+    ) {
+        return Err(format!("Invalid layoutMode '{}'", s.layout_mode));
+    }
+    if !matches!(s.ui_mode.as_str(), "dark" | "light") {
+        return Err(format!("Invalid uiMode '{}'", s.ui_mode));
+    }
+    if !matches!(
+        s.theme.as_str(),
+        "liquid-glass"
+            | "swiss-minimal"
+            | "neo-brutalist"
+            | "soft-clay"
+            | "cyber-oled"
+            | "apple-light"
+            | "oled"
+            | "ocean"
+            | "forest"
+            | "lavender"
+            | "sakura"
+            | "paper"
+    ) {
+        return Err(format!("Invalid theme '{}'", s.theme));
+    }
+    if !matches!(
+        s.icon_pack.as_str(),
+        "glass" | "oled-neon" | "vivid" | "mono" | "brand-hq"
+    ) {
+        return Err(format!("Invalid iconPack '{}'", s.icon_pack));
+    }
+    if !matches!(
+        s.tile_shape.as_str(),
+        "squircle" | "rounded" | "circle" | "sharp"
+    ) {
+        return Err(format!("Invalid tileShape '{}'", s.tile_shape));
+    }
+    if !matches!(s.glass_blur.as_str(), "off" | "subtle" | "full") {
+        return Err(format!("Invalid glassBlur '{}'", s.glass_blur));
+    }
+    if !matches!(s.sleep_mode.as_str(), "deep" | "fast") {
+        return Err(format!("Invalid sleepMode '{}'", s.sleep_mode));
+    }
+    if !matches!(
+        s.memory_saver_preset.as_str(),
+        "balanced" | "lazy-on-demand" | "adaptive"
+    ) {
+        return Err(format!(
+            "Invalid memorySaverPreset '{}'",
+            s.memory_saver_preset
+        ));
+    }
+    if let Some(ref accent) = s.custom_accent {
+        if !is_valid_hex_color(accent) {
+            return Err(format!("Invalid customAccent hex color '{accent}'"));
+        }
+    }
+    if s.link_rules.len() > 100 {
+        return Err("Backup exceeds maximum of 100 link rules".into());
+    }
+    for rule in &mut s.link_rules {
+        rule.pattern = normalize_link_rule_host(&rule.pattern)?;
+        if !matches!(
+            rule.action.as_str(),
+            "default-browser" | "in-app" | "custom-app"
+        ) {
+            return Err(format!("Invalid link rule action '{}'", rule.action));
+        }
+        if rule.action == "custom-app" {
+            let path = rule.app_path.as_deref().unwrap_or("").trim();
+            if path.is_empty() || path.len() > 512 || path.chars().any(|c| c.is_control()) {
+                return Err(format!(
+                    "Link rule '{}' with action custom-app requires a valid executable path",
+                    rule.pattern
+                ));
+            }
+        }
+    }
+    if s.workspace_presets.len() > 30 {
+        return Err("Backup exceeds maximum of 30 workspace presets".into());
+    }
+    let mut preset_ids = HashSet::new();
+    for preset in &mut s.workspace_presets {
+        if preset.id.trim().is_empty()
+            || preset.id.len() > 64
+            || !preset_ids.insert(preset.id.clone())
+        {
+            return Err(format!(
+                "Invalid or duplicate workspace preset ID '{}'",
+                preset.id
+            ));
+        }
+        preset.name = preset.name.trim().to_string();
+        if preset.name.is_empty() || preset.name.chars().count() > 60 {
+            return Err("Workspace preset name must be between 1 and 60 characters".into());
+        }
+        if let Some(ref aid) = preset.active_service_id {
+            if !seen_ids.contains(aid) {
+                preset.active_service_id = None;
+            }
+        }
+        if let Some(ref sid) = preset.split_service_id {
+            if !seen_ids.contains(sid) {
+                preset.split_service_id = None;
+            }
+        }
+    }
+
+    // Validate active / split references
+    if let Some(ref aid) = cfg.active_service_id {
+        if !seen_ids.contains(aid) {
+            return Err(format!(
+                "activeServiceId '{aid}' references unknown service"
+            ));
+        }
+    }
+    if let Some(ref sid) = cfg.settings.split_service_id {
+        if !seen_ids.contains(sid) {
+            return Err(format!("splitServiceId '{sid}' references unknown service"));
+        }
+    }
+
+    for item in &mut cfg.rail_items {
+        if let RailItem::Folder { id, name, .. } = item {
+            if id.trim().is_empty() || id.len() > 80 {
+                return Err("Folder item has invalid ID".into());
+            }
+            let trimmed = name.trim().to_string();
+            if trimmed.is_empty() || trimmed.chars().count() > 60 {
+                return Err("Folder name must be between 1 and 60 characters".into());
+            }
+            *name = trimmed;
+        }
+    }
+
+    migrate_service_urls(&mut cfg.services);
+    cfg.reconcile_rail_items();
+    Ok(())
+}
+
+pub fn validate_and_normalize_backup_json(raw: &str) -> Result<AppConfig, String> {
+    if raw.len() > MAX_BACKUP_JSON_BYTES {
+        return Err("Backup file exceeds the 2 MiB size limit".into());
+    }
+    let mut cfg: AppConfig =
+        serde_json::from_str(raw).map_err(|e| format!("Invalid Trelli backup JSON: {e}"))?;
+    validate_and_normalize_config(&mut cfg)?;
+    Ok(cfg)
+}
+
 pub fn profile_dir(app: &AppHandle, service_id: &str) -> Result<PathBuf, String> {
-    let dir = data_root(app)?.join("profiles").join(service_id);
+    if !is_safe_service_id(service_id) {
+        return Err(format!(
+            "Refusing unsafe profile directory ID '{service_id}'"
+        ));
+    }
+    let profiles_root = data_root(app)?.join("profiles");
+    let dir = profiles_root.join(service_id);
+    if !dir.starts_with(&profiles_root) {
+        return Err("Profile path escaped profiles directory".into());
+    }
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create profile dir: {e}"))?;
     Ok(dir)
 }
@@ -494,7 +1003,14 @@ pub fn profile_dir(app: &AppHandle, service_id: &str) -> Result<PathBuf, String>
 pub fn service_data_dir(app: &AppHandle, service: &ServiceInstance) -> Result<PathBuf, String> {
     // Stable deterministic profile folder — preserved across all future Trelli updates.
     let folder = resolved_profile_folder(service);
-    let dir = data_root(app)?.join("profiles").join(folder);
+    if folder != "shared" && !is_safe_service_id(&folder) {
+        return Err(format!("Refusing unsafe profile folder '{folder}'"));
+    }
+    let profiles_root = data_root(app)?.join("profiles");
+    let dir = profiles_root.join(folder);
+    if !dir.starts_with(&profiles_root) {
+        return Err("Profile path escaped profiles directory".into());
+    }
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create profile dir: {e}"))?;
     Ok(dir)
 }
@@ -539,8 +1055,43 @@ pub fn save_config(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
     let path = config_path(app)?;
     let json = serde_json::to_string_pretty(config)
         .map_err(|e| format!("Failed to serialize config: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("Failed to write config: {e}"))?;
+    let tmp_path = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    {
+        let mut file = fs::File::create(&tmp_path)
+            .map_err(|e| format!("Failed to create temp config file: {e}"))?;
+        file.write_all(json.as_bytes())
+            .map_err(|e| format!("Failed to write temp config: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("Failed to flush temp config: {e}"))?;
+    }
+    if let Err(err) = atomic_replace_file(&tmp_path, &path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
     Ok(())
+}
+
+#[cfg(windows)]
+fn atomic_replace_file(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+    let src_w = HSTRING::from(src.as_os_str());
+    let dst_w = HSTRING::from(dst.as_os_str());
+    unsafe {
+        MoveFileExW(
+            &src_w,
+            &dst_w,
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+        .map_err(|e| format!("Failed to atomically replace config: {e}"))
+    }
+}
+
+#[cfg(not(windows))]
+fn atomic_replace_file(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    fs::rename(src, dst).map_err(|e| format!("Failed to replace config: {e}"))
 }
 
 /// Configure Windows Startup (HKCU\Software\Microsoft\Windows\CurrentVersion\Run).
@@ -640,6 +1191,8 @@ mod tests {
             auto_sleep_seconds: None,
             sleep_on_minimize: false,
             start_asleep: false,
+            keep_active_for_notifications: false,
+            permissions: ServicePermissions::default(),
             isolated_profile: false,
             group: None,
             divider_after: false,
@@ -678,6 +1231,8 @@ mod tests {
             auto_sleep_seconds: None,
             sleep_on_minimize: false,
             start_asleep: false,
+            keep_active_for_notifications: false,
+            permissions: ServicePermissions::default(),
             isolated_profile: false,
             group: None,
             divider_after: true,
@@ -702,5 +1257,125 @@ mod tests {
         } else {
             panic!("expected folder");
         }
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_unsafe_service_ids() {
+        for bad in [
+            "",
+            "../evil",
+            "..\\..\\Windows",
+            "a/b",
+            "a\\b",
+            "CON",
+            "nul",
+            "shared",
+            "SHARED",
+            "id with spaces",
+        ] {
+            assert!(!is_safe_service_id(bad), "expected '{bad}' to be rejected");
+        }
+        for good in [
+            "abc",
+            "svc-123",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "work_mail_2",
+        ] {
+            assert!(is_safe_service_id(good), "expected '{good}' to be accepted");
+        }
+    }
+
+    #[test]
+    fn validates_backups_and_rejects_malicious_inputs() {
+        // Traversal ID in backup JSON must fail before touching state
+        let traversal = r##"{
+            "services": [{
+                "id": "../../Windows",
+                "catalogId": "custom",
+                "name": "Evil",
+                "url": "https://example.com",
+                "iconColor": "#25D366",
+                "iconLabel": "EV",
+                "isolatedProfile": true
+            }]
+        }"##;
+        assert!(validate_and_normalize_backup_json(traversal).is_err());
+
+        // javascript: and file: URLs must be rejected
+        let js_url = r##"{
+            "services": [{
+                "id": "s1",
+                "catalogId": "custom",
+                "name": "XSS",
+                "url": "javascript:alert(1)",
+                "iconColor": "#25D366",
+                "iconLabel": "XS"
+            }]
+        }"##;
+        assert!(validate_and_normalize_backup_json(js_url).is_err());
+
+        let file_url = r##"{
+            "services": [{
+                "id": "s1",
+                "catalogId": "custom",
+                "name": "Local",
+                "url": "file:///C:/Windows/win.ini",
+                "iconColor": "#25D366",
+                "iconLabel": "LC"
+            }]
+        }"##;
+        assert!(validate_and_normalize_backup_json(file_url).is_err());
+
+        // Malicious CSS color injection must be rejected
+        let bad_color = r##"{
+            "services": [{
+                "id": "s1",
+                "catalogId": "custom",
+                "name": "BadColor",
+                "url": "https://example.com",
+                "iconColor": "#fff; background:url(javascript:alert(1))",
+                "iconLabel": "BC"
+            }]
+        }"##;
+        assert!(validate_and_normalize_backup_json(bad_color).is_err());
+
+        // Disallowed @import / expression() in customCss must be rejected
+        let bad_css = r##"{
+            "services": [{
+                "id": "s1",
+                "catalogId": "custom",
+                "name": "BadCSS",
+                "url": "https://example.com",
+                "iconColor": "#25D366",
+                "iconLabel": "BC",
+                "customCss": "@import url('https://evil.com/leak.css');"
+            }]
+        }"##;
+        assert!(validate_and_normalize_backup_json(bad_css).is_err());
+
+        // Oversized backup (> 2 MiB) must be rejected
+        let huge = " ".repeat(MAX_BACKUP_JSON_BYTES + 16);
+        assert!(validate_and_normalize_backup_json(&huge).is_err());
+
+        // Valid backup with permissions & preset passes cleanly
+        let valid = r##"{
+            "services": [{
+                "id": "svc-1",
+                "catalogId": "whatsapp",
+                "name": "WhatsApp",
+                "url": "https://web.whatsapp.com",
+                "iconColor": "#25D366",
+                "iconLabel": "WA",
+                "keepActiveForNotifications": true
+            }],
+            "activeServiceId": "svc-1",
+            "settings": {
+                "linkRules": [{"pattern": "https://Zoom.US:443/j/123", "action": "default-browser"}],
+                "workspacePresets": [{"id": "p1", "name": "Focus", "globalMute": true}]
+            }
+        }"##;
+        let parsed = validate_and_normalize_backup_json(valid).expect("valid backup should pass");
+        assert_eq!(parsed.settings.link_rules[0].pattern, "zoom.us");
+        assert_eq!(parsed.settings.workspace_presets.len(), 1);
     }
 }

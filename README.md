@@ -62,7 +62,7 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 
 ### ⚡ Next-Gen Low-RAM Engine
 - **Unified Single WebView2 Engine:** Main shell and unique services share one Chromium Browser + GPU + Network + Storage stack (`profiles/shared`), while duplicate accounts automatically get isolated local profiles (`profiles/<id>`).
-- **Automatic Background Low-Memory Target (`ICoreWebView2_19`):** Inactive tabs (and all tabs when minimized to tray) drop to `~15–20 MiB` physical RAM while keeping WebSockets, live chats, and unread badges 100% alive.
+- **Automatic Background Low-Memory Target (`ICoreWebView2_19`) & Adaptive Memory-Saver:** Inactive tabs automatically drop to WebView2's `LOW` memory target (measured examples on a Windows 11 test system ranged from `~15–80 MiB` per idle tab depending on the web app; not a fixed guarantee). Optional **Adaptive Memory-Saver** monitors Windows RAM pressure with hysteresis (82% / 72%) while always excluding active, split-view, call-playing, and "Keep active for live notifications" services.
 - **Fast Sleep (`TrySuspend`) vs. Deep Sleep (`0 MiB`):** Middle-click any icon to hibernate immediately — pick instant zero-reload *Fast Sleep* or `0 MiB` *Deep Sleep*, plus per-service idle auto-sleep timers.
 - **Audio Call Guardrail (`IsDocumentPlayingAudio`):** Never auto-sleeps or interrupts a tab during an active voice/video call or voice note.
 - **Eco / Ultra-Low RAM Mode & Lazy Startup:** Optional `--disable-gpu` Eco Mode (~250 MiB lower RAM) and *Wake on Click* startup mode.
@@ -73,7 +73,7 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 - **Split-View (2 Apps Side-by-Side):** Right-click any service → **Open side-by-side (Split-View)** to pin a second app `50/50` beside your active service.
 - **Workspace Profiles (`All` / `Personal` / `Work`):** Automatic pill switcher for your groups with optional **Auto-sleep hidden workspace groups** when switching off work.
 - **Global Summon Hotkey (`Ctrl + Alt + T`) & `Ctrl + K` Quick Switcher:** Summon or hide Trelli from anywhere in Windows, jump to any service with `Ctrl + 1..9`, or jump straight to the next unread app with **`Ctrl + U`**.
-- **Built-in Native Ad & Tracker Blocker:** Blocks ads & trackers at the WebView2 network layer (`WebResourceRequested` uBlock/EasyList rules — zero browser extension RAM).
+- **Built-in Native Ad & Tracker Domain Blocker:** Blocks a curated static list of ~50 common ad & tracker domains natively at the WebView2 network layer (`WebResourceRequested`, zero browser extension RAM; not a full EasyList/cosmetic filter engine).
 
 ### 🎨 Moddable UI, Themes & Layouts
 - **5 Layouts:** *Left Rail*, *Right Rail*, *Top Bar*, *Bottom Dock*, and **True Transparent Floating Dynamic Notch** (drags freely over full-bleed webpages, `0 MiB` when unused).
@@ -91,7 +91,7 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 ### 🔒 100% Local, Private & Clean Storage
 - **Disk Cache Size Meter & Safe Cache Cleaner:** Clear gigabytes of Chromium media caches in 1 click inside *Settings → Storage & Backup* while keeping **100% of cookies & logins intact**.
 - **Custom Download Directory** (native Windows Explorer **Browse…** picker) & **Custom Link Routing Rules** (route domains like `zoom.us` or `github.com` to Firefox/Chrome/In-App).
-- **1-Click Backup & Restore (`.json`)** + upgrade-safe persistent sessions + remembered window size & monitor position.
+- **1-Click Configuration Backup & Restore (`.json`, max 2 MiB)** — exports services, workspace presets, themes, layouts, and link rules (does **not** include browser cookies, logins, or WebView profiles; existing logins are preserved on restore).
 
 ---
 

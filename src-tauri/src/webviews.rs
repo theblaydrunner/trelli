@@ -1,11 +1,16 @@
 use crate::adblock::AdBlocker;
-use crate::config::{service_data_dir, LinkRule, ServiceInstance};
+use crate::config::{
+    normalize_link_rule_host, service_data_dir, validate_http_url, LinkRule, ServiceInstance,
+    ServicePermissions,
+};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use tauri::webview::{NewWindowResponse, WebviewBuilder, WebviewWindowBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
+};
 use url::Url;
 use uuid::Uuid;
 
@@ -20,24 +25,105 @@ pub struct RuntimePolicies {
     pub preferred_cam_id: Arc<RwLock<Option<String>>>,
     pub preferred_speaker_id: Arc<RwLock<Option<String>>>,
     pub desktop_notifications: Arc<RwLock<HashMap<String, bool>>>,
+    pub service_permissions: Arc<RwLock<HashMap<String, ServicePermissions>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionDecision {
+    Allow,
+    Ask,
+    Deny,
+}
+
+pub fn normalized_origin(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        _ => return None,
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    match parsed.port() {
+        Some(p) => Some(format!("{}://{}:{p}", parsed.scheme(), host)),
+        None => Some(format!("{}://{}", parsed.scheme(), host)),
+    }
+}
+
+/// Evaluates permission grants with strict origin isolation:
+/// - Explicit per-origin override wins.
+/// - Same-origin requests follow the per-service default (gated by global toggles).
+/// - Unrelated third-party or companion origins NEVER receive silent auto-allow.
+pub fn resolve_permission_decision(
+    service_origin: Option<&str>,
+    requesting_origin: Option<&str>,
+    kind: &str,
+    global_allow_media: bool,
+    svc_perms: &ServicePermissions,
+    notif_enabled: bool,
+) -> PermissionDecision {
+    let to_decision = |s: &str| match s {
+        "allow" => PermissionDecision::Allow,
+        "deny" => PermissionDecision::Deny,
+        _ => PermissionDecision::Ask,
+    };
+
+    if kind == "notifications" && !notif_enabled {
+        return PermissionDecision::Deny;
+    }
+    if matches!(kind, "microphone" | "camera" | "clipboardRead") && !global_allow_media {
+        return PermissionDecision::Ask;
+    }
+
+    if let Some(req_origin) = requesting_origin {
+        if let Some(grant) = svc_perms.origin_grants.get(req_origin) {
+            let override_state = match kind {
+                "microphone" => grant.microphone.as_deref(),
+                "camera" => grant.camera.as_deref(),
+                "clipboardRead" => grant.clipboard_read.as_deref(),
+                "notifications" => grant.notifications.as_deref(),
+                _ => None,
+            };
+            if let Some(state) = override_state {
+                return to_decision(state);
+            }
+        }
+    }
+
+    let base_state = match kind {
+        "microphone" => svc_perms.microphone.as_str(),
+        "camera" => svc_perms.camera.as_str(),
+        "clipboardRead" => svc_perms.clipboard_read.as_str(),
+        "notifications" => svc_perms.notifications.as_str(),
+        _ => "ask",
+    };
+    let decision = to_decision(base_state);
+
+    let is_same_origin = match (service_origin, requesting_origin) {
+        (Some(s), Some(r)) => s.eq_ignore_ascii_case(r),
+        _ => false,
+    };
+
+    if !is_same_origin && decision == PermissionDecision::Allow {
+        // Never silently grant permissions to unrelated/third-party origins
+        PermissionDecision::Ask
+    } else {
+        decision
+    }
 }
 
 pub fn match_link_rule(url: &Url, rules: &[LinkRule]) -> Option<LinkRule> {
     let host = url.host_str()?.to_ascii_lowercase();
-    let full = url.as_str().to_ascii_lowercase();
     for rule in rules {
-        let pat = rule.pattern.trim().to_ascii_lowercase();
-        if pat.is_empty() {
+        let Ok(pat) = normalize_link_rule_host(&rule.pattern) else {
             continue;
-        }
-        if host == pat || host.ends_with(&format!(".{pat}")) || full.contains(&pat) {
+        };
+        if host_matches(&host, &pat) {
             return Some(rule.clone());
         }
     }
     None
 }
 
-fn spawn_clean_command(program: &str, args: &[&str]) -> bool {
+fn spawn_clean_command(program: &str, args: &[&str]) -> Result<(), String> {
     let mut cmd = std::process::Command::new(program);
     cmd.args(args)
         .env_remove("WEBVIEW2_USER_DATA_FOLDER")
@@ -48,31 +134,52 @@ fn spawn_clean_command(program: &str, args: &[&str]) -> bool {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.spawn().is_ok()
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to launch '{program}': {e}"))
 }
 
-pub fn open_external_clean(url: &str) {
+/// Opens an HTTP/HTTPS URL in the user's default browser without passing it through a shell.
+pub fn open_external_clean(raw_url: &str) -> Result<(), String> {
+    let validated = validate_http_url(raw_url)?;
     #[cfg(windows)]
     {
-        if spawn_clean_command("cmd", &["/C", "start", "", url]) {
-            return;
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let url_w = HSTRING::from(validated.as_str());
+        let res = unsafe { ShellExecuteW(None, w!("open"), &url_w, None, None, SW_SHOWNORMAL) };
+        if (res.0 as isize) > 32 {
+            return Ok(());
         }
+        Err(format!(
+            "Windows failed to open external URL (ShellExecuteW code {})",
+            res.0 as isize
+        ))
     }
-    let _ = tauri_plugin_opener::open_url(url, None::<&str>);
+    #[cfg(not(windows))]
+    {
+        tauri_plugin_opener::open_url(validated.as_str(), None::<&str>)
+            .map_err(|e| format!("Failed to open URL: {e}"))
+    }
 }
 
 fn open_with_rule(url: &Url, rule: &LinkRule) {
+    let Ok(validated) = validate_http_url(url.as_str()) else {
+        return;
+    };
     match rule.action.as_str() {
         "custom-app" => {
             if let Some(app_path) = rule.app_path.as_deref().filter(|s| !s.trim().is_empty()) {
-                if spawn_clean_command(app_path.trim(), &[url.as_str()]) {
+                if spawn_clean_command(app_path.trim(), &[validated.as_str()]).is_ok() {
                     return;
                 }
             }
-            open_external_clean(url.as_str());
+            let _ = open_external_clean(validated.as_str());
         }
         _ => {
-            open_external_clean(url.as_str());
+            let _ = open_external_clean(validated.as_str());
         }
     }
 }
@@ -99,6 +206,8 @@ struct InitScriptConfig<'a> {
     custom_css: Option<&'a str>,
     desktop_notifications: bool,
     notif_nonce: &'a str,
+    perm_mic: &'a str,
+    perm_cam: &'a str,
 }
 
 fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
@@ -109,6 +218,8 @@ fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
     let css_json =
         serde_json::to_string(cfg.custom_css.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
     let nonce_json = serde_json::to_string(cfg.notif_nonce).unwrap_or_else(|_| "\"\"".into());
+    let perm_mic_json = serde_json::to_string(cfg.perm_mic).unwrap_or_else(|_| "\"ask\"".into());
+    let perm_cam_json = serde_json::to_string(cfg.perm_cam).unwrap_or_else(|_| "\"ask\"".into());
     let spellcheck = cfg.spellcheck;
     let desktop_notifications = cfg.desktop_notifications;
     format!(
@@ -249,6 +360,24 @@ fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
   let prefMic = {mic_json};
   let prefCam = {cam_json};
   let prefSpk = {spk_json};
+  let permMicState = {perm_mic_json};
+  let permCamState = {perm_cam_json};
+  const activeMediaTracks = [];
+  window.__trelliEnforceMediaPermissions = function(micState, camState) {{
+    permMicState = micState || 'ask';
+    permCamState = camState || 'ask';
+    for (let i = activeMediaTracks.length - 1; i >= 0; i--) {{
+      const tr = activeMediaTracks[i];
+      if (!tr || tr.readyState === 'ended') {{
+        activeMediaTracks.splice(i, 1);
+        continue;
+      }}
+      if ((tr.kind === 'audio' && permMicState === 'deny') || (tr.kind === 'video' && permCamState === 'deny')) {{
+        try {{ tr.stop(); }} catch (_) {{}}
+        activeMediaTracks.splice(i, 1);
+      }}
+    }}
+  }};
   window.__trelliSetMediaPrefs = function(mic, cam, spk) {{
     prefMic = mic || null;
     prefCam = cam || null;
@@ -264,13 +393,31 @@ fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
   if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {{
     const origGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = function(constraints) {{
+      const trackStream = (p) => p.then((stream) => {{
+        try {{
+          stream.getTracks().forEach((t) => {{
+            activeMediaTracks.push(t);
+            t.addEventListener('ended', () => {{
+              const idx = activeMediaTracks.indexOf(t);
+              if (idx !== -1) activeMediaTracks.splice(idx, 1);
+            }}, {{ once: true }});
+          }});
+        }} catch (_) {{}}
+        return stream;
+      }});
       if (constraints && typeof constraints === 'object') {{
+        if (constraints.audio && permMicState === 'deny') {{
+          return Promise.reject(new DOMException('Microphone denied by Trelli', 'NotAllowedError'));
+        }}
+        if (constraints.video && permCamState === 'deny') {{
+          return Promise.reject(new DOMException('Camera denied by Trelli', 'NotAllowedError'));
+        }}
         const c = {{ ...constraints }};
         if (c.audio === true && prefMic) c.audio = {{ deviceId: {{ ideal: prefMic }} }};
         if (c.video === true && prefCam) c.video = {{ deviceId: {{ ideal: prefCam }} }};
-        return origGUM(c).catch(() => origGUM(constraints));
+        return trackStream(origGUM(c).catch(() => origGUM(constraints)));
       }}
-      return origGUM(constraints);
+      return trackStream(origGUM(constraints));
     }};
   }}
   if (typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.play === 'function') {{
@@ -379,7 +526,10 @@ fn is_google_domain(lower_host: &str) -> bool {
     if parts.len() >= 3 {
         let n = parts.len();
         // e.g. google.com.au, accounts.google.com.au, google.co.uk, accounts.google.co.jp
-        if parts[n - 3] == "google" && (parts[n - 2] == "com" || parts[n - 2] == "co") && parts[n - 1].len() == 2 {
+        if parts[n - 3] == "google"
+            && (parts[n - 2] == "com" || parts[n - 2] == "co")
+            && parts[n - 1].len() == 2
+        {
             return true;
         }
     }
@@ -438,9 +588,10 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
     }
 
     let companion_match = match service_base_domain {
-        "messenger.com" | "instagram.com" | "facebook.com" => {
-            host_in_list(&lower, &["facebook.com", "meta.com", "messenger.com", "instagram.com"])
-        }
+        "messenger.com" | "instagram.com" | "facebook.com" => host_in_list(
+            &lower,
+            &["facebook.com", "meta.com", "messenger.com", "instagram.com"],
+        ),
         "whatsapp.com" => host_matches(&lower, "whatsapp.net"),
         "chatgpt.com" | "openai.com" => host_in_list(&lower, &["chatgpt.com", "openai.com"]),
         "claude.ai" | "anthropic.com" => host_in_list(&lower, &["claude.ai", "anthropic.com"]),
@@ -483,7 +634,7 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
 
 fn should_keep_in_webview(url: &Url, service_base_domain: &str) -> bool {
     match url.scheme() {
-        "about" | "blob" | "data" | "javascript" => true,
+        "about" | "blob" => true,
         "http" | "https" => match url.host_str() {
             Some(host) => is_auth_or_companion_host(host, service_base_domain),
             None => false,
@@ -706,6 +857,7 @@ fn apply_webview_audio_mute(_webview: &tauri::Webview, _muted: bool) {}
 
 struct NativeHookConfig {
     service_id: String,
+    service_origin: Option<String>,
     dark_mode: String,
     audio_muted: bool,
     isolated_profile: bool,
@@ -733,7 +885,7 @@ fn attach_native_hooks(
         DownloadStartingEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
         WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
     };
-    use windows::core::{w, HSTRING, Interface, PWSTR};
+    use windows::core::{w, Interface, HSTRING, PWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, VK_ADD, VK_CONTROL, VK_MENU, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS,
         VK_SHIFT, VK_SUBTRACT,
@@ -805,7 +957,9 @@ fn attach_native_hooks(
                 if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
                     if let Ok(profile) = core13.Profile() {
                         let scheme = match cfg.dark_mode.as_str() {
-                            "native-dark" | "force-dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+                            "native-dark" | "force-dark" => {
+                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                            }
                             "native-light" | "force-light" => {
                                 COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
                             }
@@ -818,8 +972,8 @@ fn attach_native_hooks(
 
             // 3. Native Network-Layer Ad & Tracker Blocker (uBlock / EasyList rules)
             let adblocker = policies.adblocker.clone();
-            let _ = core
-                .AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            let _ =
+                core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
             let mut req_token = 0i64;
             let req_handler =
                 WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
@@ -835,12 +989,9 @@ fn attach_native_hooks(
                             let uri = take_pwstr(uri_ptr);
                             if adblocker.should_block(&uri) {
                                 adblocker.record_block();
-                                if let Ok(resp) = env.CreateWebResourceResponse(
-                                    None,
-                                    403,
-                                    w!("Blocked"),
-                                    w!(""),
-                                ) {
+                                if let Ok(resp) =
+                                    env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))
+                                {
                                     let _ = args.SetResponse(&resp);
                                 }
                             }
@@ -868,10 +1019,13 @@ fn attach_native_hooks(
                 }));
             let _ = core.add_DocumentTitleChanged(&title_handler, &mut title_token);
 
-            // 5. Mic, Camera, Clipboard & Live Per-Service Native Windows Notifications Permissions
+            // 5. Origin-Scoped Mic, Camera, Clipboard & Native Windows Notifications Permissions
             let allow_media_calls = policies.allow_media_calls.clone();
             let notif_map = policies.desktop_notifications.clone();
+            let perms_map = policies.service_permissions.clone();
             let perm_svc_id = cfg.service_id.clone();
+            let perm_svc_origin = cfg.service_origin.clone();
+            let perm_app = app.clone();
             let mut perm_token = 0i64;
             let perm_handler =
                 PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
@@ -880,28 +1034,65 @@ fn attach_native_hooks(
                     };
                     let mut kind = Default::default();
                     if args.PermissionKind(&mut kind).is_ok() {
-                        if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
-                            let allowed = notif_map
+                        let kind_name = if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+                            Some("notifications")
+                        } else if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+                            Some("microphone")
+                        } else if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+                            Some("camera")
+                        } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+                            Some("clipboardRead")
+                        } else {
+                            None
+                        };
+
+                        if let Some(kname) = kind_name {
+                            let mut uri_ptr = PWSTR::null();
+                            let req_origin = if args.Uri(&mut uri_ptr).is_ok() {
+                                normalized_origin(&take_pwstr(uri_ptr))
+                            } else {
+                                None
+                            };
+                            let notif_enabled = notif_map
                                 .read()
                                 .ok()
                                 .and_then(|m| m.get(&perm_svc_id).copied())
                                 .unwrap_or(true);
-                            let state = if allowed {
-                                COREWEBVIEW2_PERMISSION_STATE_ALLOW
-                            } else {
-                                COREWEBVIEW2_PERMISSION_STATE_DENY
+                            let svc_perms = perms_map
+                                .read()
+                                .ok()
+                                .and_then(|m| m.get(&perm_svc_id).cloned())
+                                .unwrap_or_default();
+                            let decision = resolve_permission_decision(
+                                perm_svc_origin.as_deref(),
+                                req_origin.as_deref(),
+                                kname,
+                                allow_media_calls.load(Ordering::Relaxed),
+                                &svc_perms,
+                                notif_enabled,
+                            );
+                            let state = match decision {
+                                PermissionDecision::Allow => COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                PermissionDecision::Deny => COREWEBVIEW2_PERMISSION_STATE_DENY,
+                                PermissionDecision::Ask => COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
                             };
                             let _ = args.SetState(state);
-                        } else if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
-                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
-                        {
-                            let state = if allow_media_calls.load(Ordering::Relaxed) {
-                                COREWEBVIEW2_PERMISSION_STATE_ALLOW
-                            } else {
-                                COREWEBVIEW2_PERMISSION_STATE_DEFAULT
-                            };
-                            let _ = args.SetState(state);
+                            if let Some(origin) = req_origin {
+                                let decision_str = match decision {
+                                    PermissionDecision::Allow => "allow",
+                                    PermissionDecision::Deny => "deny",
+                                    PermissionDecision::Ask => "ask",
+                                };
+                                let _ = perm_app.emit(
+                                    "trelli://permission-request",
+                                    serde_json::json!({
+                                        "serviceId": perm_svc_id,
+                                        "origin": origin,
+                                        "kind": kname,
+                                        "decision": decision_str,
+                                    }),
+                                );
+                            }
                         }
                     }
                     Ok(())
@@ -953,20 +1144,19 @@ fn attach_native_hooks(
             let mut src_token = 0i64;
             let src_app = app.clone();
             let src_svc_id = cfg.service_id.clone();
-            let src_handler =
-                SourceChangedEventHandler::create(Box::new(move |sender, _args| {
-                    if let Some(wv_core) = sender {
-                        let mut ptr = PWSTR::null();
-                        if wv_core.Source(&mut ptr).is_ok() {
-                            let url = take_pwstr(ptr);
-                            let _ = src_app.emit(
-                                "trelli://service-url",
-                                serde_json::json!({ "id": src_svc_id, "url": url }),
-                            );
-                        }
+            let src_handler = SourceChangedEventHandler::create(Box::new(move |sender, _args| {
+                if let Some(wv_core) = sender {
+                    let mut ptr = PWSTR::null();
+                    if wv_core.Source(&mut ptr).is_ok() {
+                        let url = take_pwstr(ptr);
+                        let _ = src_app.emit(
+                            "trelli://service-url",
+                            serde_json::json!({ "id": src_svc_id, "url": url }),
+                        );
                     }
-                    Ok(())
-                }));
+                }
+                Ok(())
+            }));
             let _ = core.add_SourceChanged(&src_handler, &mut src_token);
 
             // 9. Clicking a native Windows notification restores Trelli & jumps to that service/chat
@@ -1041,8 +1231,16 @@ pub fn ensure_service_webview(
     let popup_rules = policies.link_rules.clone();
     let popup_app = app.clone();
     let popup_label = label.clone();
-    let mic_pref = policies.preferred_mic_id.read().ok().and_then(|g| g.clone());
-    let cam_pref = policies.preferred_cam_id.read().ok().and_then(|g| g.clone());
+    let mic_pref = policies
+        .preferred_mic_id
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
+    let cam_pref = policies
+        .preferred_cam_id
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
     let spk_pref = policies
         .preferred_speaker_id
         .read()
@@ -1058,6 +1256,8 @@ pub fn ensure_service_webview(
         custom_css: service.custom_css.as_deref(),
         desktop_notifications: service.desktop_notifications && !service.muted,
         notif_nonce: &notif_nonce,
+        perm_mic: &service.permissions.microphone,
+        perm_cam: &service.permissions.camera,
     });
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
@@ -1075,9 +1275,9 @@ pub fn ensure_service_webview(
                 }
             }
             if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
-                true
+                matches!(url.scheme(), "http" | "https" | "about" | "blob")
             } else {
-                open_external_clean(url.as_str());
+                let _ = open_external_clean(url.as_str());
                 false
             }
         })
@@ -1124,9 +1324,13 @@ pub fn ensure_service_webview(
             }
 
             if !open_external_in_browser {
-                NewWindowResponse::Allow
+                if matches!(url.scheme(), "http" | "https") {
+                    NewWindowResponse::Allow
+                } else {
+                    NewWindowResponse::Deny
+                }
             } else {
-                open_external_clean(url.as_str());
+                let _ = open_external_clean(url.as_str());
                 NewWindowResponse::Deny
             }
         });
@@ -1142,6 +1346,7 @@ pub fn ensure_service_webview(
         policies.clone(),
         NativeHookConfig {
             service_id: service.id.clone(),
+            service_origin: normalized_origin(&service.url),
             dark_mode: service.dark_mode.clone(),
             audio_muted: service.audio_muted,
             isolated_profile: service.isolated_profile,
@@ -1179,7 +1384,8 @@ pub fn apply_media_prefs_all(
     let m = serde_json::to_string(&mic).unwrap_or_else(|_| "null".into());
     let c = serde_json::to_string(&cam).unwrap_or_else(|_| "null".into());
     let s = serde_json::to_string(&speaker).unwrap_or_else(|_| "null".into());
-    let js = format!("window.__trelliSetMediaPrefs && window.__trelliSetMediaPrefs({m}, {c}, {s});");
+    let js =
+        format!("window.__trelliSetMediaPrefs && window.__trelliSetMediaPrefs({m}, {c}, {s});");
     for svc in services {
         if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
             let _ = wv.eval(&js);
@@ -1197,6 +1403,20 @@ pub fn apply_service_desktop_notifications(app: &AppHandle, service_id: &str, en
     if let Some(wv) = app.get_webview(&service_label(service_id)) {
         let _ = wv.eval(format!(
             "window.__trelliSetDesktopNotifications && window.__trelliSetDesktopNotifications({enabled});"
+        ));
+    }
+}
+
+pub fn apply_service_media_permissions(
+    app: &AppHandle,
+    service_id: &str,
+    perms: &ServicePermissions,
+) {
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        let mic = serde_json::to_string(&perms.microphone).unwrap_or_else(|_| "\"ask\"".into());
+        let cam = serde_json::to_string(&perms.camera).unwrap_or_else(|_| "\"ask\"".into());
+        let _ = wv.eval(format!(
+            "window.__trelliEnforceMediaPermissions && window.__trelliEnforceMediaPermissions({mic}, {cam});"
         ));
     }
 }
@@ -1313,9 +1533,8 @@ pub fn resize_all(
     let Ok((pos, size)) = content_bounds(app, layout) else {
         return;
     };
-    let effective_split = split_service_id.filter(|sid| {
-        Some(*sid) != active_service_id && services.iter().any(|s| s.id == *sid)
-    });
+    let effective_split = split_service_id
+        .filter(|sid| Some(*sid) != active_service_id && services.iter().any(|s| s.id == *sid));
     let (left, right) = compute_split_bounds(pos, size);
 
     for svc in services {
@@ -1334,7 +1553,11 @@ pub fn resize_all(
     }
 }
 
-pub fn set_service_zoom_webview(app: &AppHandle, service_id: &str, zoom: f64) -> Result<(), String> {
+pub fn set_service_zoom_webview(
+    app: &AppHandle,
+    service_id: &str,
+    zoom: f64,
+) -> Result<(), String> {
     if let Some(wv) = app.get_webview(&service_label(service_id)) {
         wv.set_zoom(zoom.clamp(0.5, 2.0))
             .map_err(|e| format!("Failed to set zoom: {e}"))?;
@@ -1376,11 +1599,7 @@ fn attach_island_owner(main_win: &tauri::Window, island_win: &tauri::WebviewWind
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_HWNDPARENT};
     if let (Ok(main_hwnd), Ok(island_hwnd)) = (main_win.hwnd(), island_win.hwnd()) {
         unsafe {
-            let _ = SetWindowLongPtrW(
-                HWND(island_hwnd.0),
-                GWLP_HWNDPARENT,
-                main_hwnd.0 as isize,
-            );
+            let _ = SetWindowLongPtrW(HWND(island_hwnd.0), GWLP_HWNDPARENT, main_hwnd.0 as isize);
         }
     }
 }
@@ -1425,8 +1644,7 @@ pub fn sync_island_window(
         .skip_taskbar(true)
         .resizable(false)
         .visible(false)
-        .build()
-        else {
+        .build() else {
             return;
         };
         attach_island_owner(&main_win, &created);
@@ -1447,13 +1665,15 @@ pub fn sync_island_window(
     let scale = main_win.scale_factor().unwrap_or(1.0);
     let logical_w = (phys_size.width as f64) / scale;
 
-    let island_w = ((service_count as f64) * 40.0 + 244.0).clamp(260.0, (logical_w - 24.0).max(260.0));
+    let island_w =
+        ((service_count as f64) * 40.0 + 244.0).clamp(260.0, (logical_w - 24.0).max(260.0));
     let island_h = 56.0;
     let max_x_logical = (logical_w - island_w).max(0.0);
     let offset_x_logical = max_x_logical * (island_offset_pct.clamp(0.0, 100.0) / 100.0);
 
     let phys_x = phys_pos.x + (offset_x_logical * scale).round() as i32;
-    let phys_y = phys_pos.y + ((layout.titlebar_height + layout.address_bar_height + 6.0) * scale).round() as i32;
+    let phys_y = phys_pos.y
+        + ((layout.titlebar_height + layout.address_bar_height + 6.0) * scale).round() as i32;
 
     let _ = island.set_size(LogicalSize::new(island_w, island_h));
     let _ = island.set_position(PhysicalPosition::new(phys_x, phys_y));
@@ -1480,7 +1700,10 @@ mod tests {
         assert!(should_keep_in_webview(&google_auth, "slack.com"));
 
         let gmail_passkey_redirect = Url::parse("https://mail.google.com/mail/u/0/").unwrap();
-        assert!(should_keep_in_webview(&gmail_passkey_redirect, "google.com"));
+        assert!(should_keep_in_webview(
+            &gmail_passkey_redirect,
+            "google.com"
+        ));
 
         // Regional Google Passkey SetSID cookie-sync redirects (e.g. Australia .com.au / UK .co.uk)
         for google_regional in [
@@ -1560,7 +1783,10 @@ mod tests {
 
         let ((lp, ls), (rp, rs)) = compute_split_bounds(p, s);
         assert_eq!((lp.x, lp.y, ls.width, ls.height), (0.0, 36.0, 599.0, 764.0));
-        assert_eq!((rp.x, rp.y, rs.width, rs.height), (601.0, 36.0, 599.0, 764.0));
+        assert_eq!(
+            (rp.x, rp.y, rs.width, rs.height),
+            (601.0, 36.0, 599.0, 764.0)
+        );
     }
 
     #[test]
@@ -1588,5 +1814,49 @@ mod tests {
 
         let u3 = Url::parse("https://example.org/hello").unwrap();
         assert!(match_link_rule(&u3, &rules).is_none());
+
+        // Security regressions: query-string substring & lookalike host MUST NOT match!
+        let query_trick = Url::parse("https://evil.com/?next=https://zoom.us/j/1").unwrap();
+        assert!(match_link_rule(&query_trick, &rules).is_none());
+        let lookalike = Url::parse("https://notzoom.us/j/12345").unwrap();
+        assert!(match_link_rule(&lookalike, &rules).is_none());
+        let with_port = Url::parse("https://zoom.us:8443/j/12345").unwrap();
+        assert!(match_link_rule(&with_port, &rules).is_some());
+
+        // Unexpected schemes MUST NOT be kept in webview
+        let js_url = Url::parse("javascript:alert(1)").unwrap();
+        assert!(!should_keep_in_webview(&js_url, "google.com"));
+        let file_url = Url::parse("file:///C:/Windows/System32/cmd.exe").unwrap();
+        assert!(!should_keep_in_webview(&file_url, "google.com"));
+
+        // Origin-scoped permission boundary regression
+        let perms = ServicePermissions {
+            microphone: "allow".into(),
+            ..Default::default()
+        };
+        // Same-origin allowed when global media is enabled
+        assert_eq!(
+            resolve_permission_decision(
+                Some("https://web.whatsapp.com"),
+                Some("https://web.whatsapp.com"),
+                "microphone",
+                true,
+                &perms,
+                true,
+            ),
+            PermissionDecision::Allow
+        );
+        // Unrelated companion/third-party origin MUST NOT be silently auto-allowed!
+        assert_eq!(
+            resolve_permission_decision(
+                Some("https://web.whatsapp.com"),
+                Some("https://evil.whatsapp.net"),
+                "microphone",
+                true,
+                &perms,
+                true,
+            ),
+            PermissionDecision::Ask
+        );
     }
 }

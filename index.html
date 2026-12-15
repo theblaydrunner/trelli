@@ -335,12 +335,65 @@
             <div class="setting-row-compact">
               <div>
                 <div class="setting-title">Start asleep on launch (0 MiB)</div>
-                <div class="setting-desc">Keep this app hibernated when Trelli opens until you click it.</div>
+                <div class="setting-desc">Keep this app hibernated when Trelli opens until you click it. Sleeping apps cannot deliver live background notifications.</div>
               </div>
               <label class="switch">
                 <input id="svc-edit-start-asleep" type="checkbox" />
                 <span class="slider"></span>
               </label>
+            </div>
+            <div class="setting-row-compact">
+              <div>
+                <div class="setting-title">Keep active for live notifications</div>
+                <div class="setting-desc">Exclude this app from Adaptive Memory-Saver and hidden-workspace auto-sleep so background messages &amp; calls always arrive.</div>
+              </div>
+              <label class="switch">
+                <input id="svc-edit-keep-active" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </section>
+
+          <section class="panel-group">
+            <div class="section-label">Privacy &amp; Permissions</div>
+            <div class="setting-desc" style="margin-bottom:8px">
+              Least-privilege defaults: microphone, camera, and clipboard default to <strong>Ask</strong> on the service's own origin and are never silently auto-granted to unrelated third-party origins. Voice/video calls may require setting Microphone &amp; Camera to <strong>Allow</strong>.
+            </div>
+            <div class="setting-row-compact">
+              <div><div class="setting-title">Microphone</div></div>
+              <select id="svc-perm-mic" class="select-input">
+                <option value="ask">Ask (Default)</option>
+                <option value="allow">Allow (Same Origin)</option>
+                <option value="deny">Deny</option>
+              </select>
+            </div>
+            <div class="setting-row-compact">
+              <div><div class="setting-title">Camera</div></div>
+              <select id="svc-perm-cam" class="select-input">
+                <option value="ask">Ask (Default)</option>
+                <option value="allow">Allow (Same Origin)</option>
+                <option value="deny">Deny</option>
+              </select>
+            </div>
+            <div class="setting-row-compact">
+              <div><div class="setting-title">Clipboard Read</div></div>
+              <select id="svc-perm-clip" class="select-input">
+                <option value="ask">Ask (Default)</option>
+                <option value="allow">Allow (Same Origin)</option>
+                <option value="deny">Deny</option>
+              </select>
+            </div>
+            <div class="setting-row-compact">
+              <div><div class="setting-title">Native Notifications</div></div>
+              <select id="svc-perm-notif" class="select-input">
+                <option value="allow">Allow (Same Origin)</option>
+                <option value="ask">Ask</option>
+                <option value="deny">Deny</option>
+              </select>
+            </div>
+            <div id="svc-origin-grants-wrap" class="setting-block" style="margin-top:8px">
+              <div class="setting-title" style="font-size:12px">Origin Grants &amp; Recent Requests</div>
+              <div id="svc-origin-grants-list" class="settings-svc-list" style="margin-top:6px"></div>
             </div>
           </section>
 
@@ -478,8 +531,31 @@
 
                 <div class="setting-row">
                   <div>
+                    <div class="setting-title">Memory-Saver Preset</div>
+                    <div class="setting-desc"><strong>Balanced</strong> keeps apps ready; <strong>Load on Demand</strong> starts inactive apps asleep (uncreated/deep-sleeping apps cannot deliver background notifications unless marked "Keep active").</div>
+                  </div>
+                  <div class="segmented" id="set-mem-preset">
+                    <button type="button" data-mem="balanced">Balanced</button>
+                    <button type="button" data-mem="lazy-on-demand">Load on Demand</button>
+                    <button type="button" data-mem="adaptive">Adaptive</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Adaptive Memory-Saver (Windows Pressure)</div>
+                    <div class="setting-desc">When Windows RAM load hits ≥ 82% (stands down ≤ 72%), gently sleeps least-recently-used inactive tabs. Always skips active, split-view, call-playing, and "Keep active" services.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-adaptive-mem" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row">
+                  <div>
                     <div class="setting-title">Sleep mode strategy</div>
-                    <div class="setting-desc"><strong>Deep</strong> frees 100% renderer RAM (reloads on wake); <strong>Fast</strong> suspends JS via WebView2 <code>TrySuspend</code> for instant zero-reload resume.</div>
+                    <div class="setting-desc"><strong>Deep</strong> closes the WebView (reloads on wake; stops background notifications/sync); <strong>Fast</strong> suspends JS via WebView2 <code>TrySuspend</code> for instant resume.</div>
                   </div>
                   <div class="segmented" id="set-sleep-mode">
                     <button type="button" data-sleep="deep">Deep (0 MiB)</button>
@@ -599,10 +675,10 @@
                 <div class="setting-row">
                   <div>
                     <div class="setting-title">
-                      Built-in Ad &amp; Tracker Blocker
+                      Built-in Ad &amp; Tracker Domain Blocker
                       <span id="adblock-counter" class="stat-pill">0 blocked</span>
                     </div>
-                    <div class="setting-desc">Blocks ads &amp; trackers natively at the WebView2 network layer using uBlock / EasyList rules (zero extension RAM overhead).</div>
+                    <div class="setting-desc">Blocks a curated static list of ~50 common ad &amp; tracker domains natively at the WebView2 network layer (zero extension RAM overhead; not a full EasyList/cosmetic filter engine).</div>
                   </div>
                   <label class="switch">
                     <input id="set-adblock" type="checkbox" />
@@ -1104,8 +1180,8 @@
               </div>
 
               <div class="storage-box">
-                <div class="section-label">Backup &amp; Restore Settings</div>
-                <p class="pane-intro">Export your services, groups, themes, layouts, and preferences as a local JSON file — or restore them on a new PC.</p>
+                <div class="section-label">Backup &amp; Restore Configuration</div>
+                <p class="pane-intro">Exports app configuration (services, groups, workspace presets, link rules, themes, and layouts) as a validated JSON file (max 2 MiB). <strong>Does not include browser cookies, logins, or WebView profiles</strong> — existing local logins are preserved on restore.</p>
                 <div class="backup-actions">
                   <button id="btn-export-backup" class="primary-btn">Export Backup (.json)</button>
                   <button id="btn-import-backup" class="ghost-btn">Restore from Backup…</button>
