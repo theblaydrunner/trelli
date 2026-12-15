@@ -86,6 +86,7 @@ let state: AppStateSnapshot = {
     preferredCamId: null,
     preferredSpeakerId: null,
     sleepMode: "deep",
+    defaultAutoSleepSeconds: null,
     globalHotkeyEnabled: true,
     activeWorkspace: null,
     autoSleepHiddenWorkspace: false,
@@ -137,6 +138,10 @@ const svcDarkModeEl = document.getElementById("svc-dark-mode")!;
 const svcEditMutedEl = document.getElementById("svc-edit-muted") as HTMLInputElement;
 const svcEditQuietEl = document.getElementById("svc-edit-quiet") as HTMLInputElement;
 const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectElement;
+const svcEditSleepCustomEl = document.getElementById("svc-edit-sleep-custom") as HTMLInputElement;
+const svcEditSleepMinEl = document.getElementById("svc-edit-sleep-min") as HTMLInputElement;
+const svcEditStartAsleepEl = document.getElementById("svc-edit-start-asleep") as HTMLInputElement;
+const setDefaultSleepEl = document.getElementById("set-default-sleep") as HTMLSelectElement;
 const svcEditGroupEl = document.getElementById("svc-edit-group") as HTMLInputElement;
 const svcEditDividerEl = document.getElementById("svc-edit-divider") as HTMLInputElement;
 const svcEditCssEl = document.getElementById("svc-edit-css") as HTMLTextAreaElement;
@@ -676,13 +681,12 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
       : "";
   const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
   const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
-  const audioMuteHtml = svc.audioMuted ? `<span class="audio-mute-pill" title="Tab audio muted">🔇</span>` : "";
   const splitHtml =
     state.settings.splitServiceId === svc.id && state.activeServiceId !== svc.id
       ? `<span class="split-badge-pill" title="Pinned in Split-View">◫</span>`
       : "";
   const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
-  btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${audioMuteHtml}${splitHtml}`;
+  btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${splitHtml}`;
 
   btn.addEventListener("click", () => {
     if (Date.now() < suppressRailClickUntil) return;
@@ -916,7 +920,24 @@ async function openServiceSettingsModal(serviceId: string) {
   svcZoomLabelEl.textContent = `${Math.round(editingZoom * 100)}%`;
   svcEditMutedEl.checked = Boolean(svc.muted);
   svcEditQuietEl.checked = Boolean(svc.muteDuringQuietHours);
-  svcEditSleepEl.value = String(svc.autoSleepMinutes || 0);
+  const sleepSecs =
+    svc.autoSleepSeconds && svc.autoSleepSeconds > 0
+      ? svc.autoSleepSeconds
+      : svc.autoSleepMinutes && svc.autoSleepMinutes > 0
+        ? svc.autoSleepMinutes * 60
+        : 0;
+  const presetVals = ["0", "15", "20", "30", "60", "300", "900", "1800", "3600"];
+  if (presetVals.includes(String(sleepSecs))) {
+    svcEditSleepEl.value = String(sleepSecs);
+    svcEditSleepCustomEl.classList.add("hidden");
+    svcEditSleepCustomEl.value = "";
+  } else {
+    svcEditSleepEl.value = "custom";
+    svcEditSleepCustomEl.classList.remove("hidden");
+    svcEditSleepCustomEl.value = String(sleepSecs);
+  }
+  svcEditSleepMinEl.checked = Boolean(svc.sleepOnMinimize);
+  svcEditStartAsleepEl.checked = Boolean(svc.startAsleep);
   svcEditGroupEl.value = svc.group ?? "";
   svcEditDividerEl.checked = Boolean(svc.dividerAfter);
   svcEditCssEl.value = svc.customCss ?? "";
@@ -1031,6 +1052,7 @@ function renderSettingsModal() {
   setSleepModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.sleep === (state.settings.sleepMode || "deep"));
   });
+  setDefaultSleepEl.value = String(state.settings.defaultAutoSleepSeconds || 0);
   setNotifSoundEl.value = state.settings.notificationSound || "glass-drop";
   setDownloadDirEl.value = state.settings.downloadDir ?? "";
   setUiFontEl.value = state.settings.uiFont || "theme-default";
@@ -1164,18 +1186,42 @@ interface MenuEntry {
   label?: string;
   danger?: boolean;
   sep?: boolean;
+  children?: MenuEntry[];
   onClick?: () => void | Promise<void>;
 }
 
-async function showContextMenu(items: MenuEntry[], x: number, y: number) {
-  contextMenuEl.innerHTML = "";
+function renderMenuItems(container: HTMLElement, items: MenuEntry[], flipSubmenuLeft: boolean) {
   for (const item of items) {
     if (item.sep) {
       const sep = document.createElement("div");
       sep.className = "context-sep";
-      contextMenuEl.appendChild(sep);
+      container.appendChild(sep);
       continue;
     }
+    if (item.children && item.children.length > 0) {
+      const wrap = document.createElement("div");
+      wrap.className = "context-submenu-wrap";
+
+      const trigger = document.createElement("button");
+      trigger.className = "context-submenu-trigger";
+      trigger.setAttribute("role", "menuitem");
+      trigger.innerHTML = `<span>${item.label ?? ""}</span><span style="opacity:0.65">▸</span>`;
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        wrap.classList.toggle("open");
+      });
+
+      const sub = document.createElement("div");
+      sub.className = "context-submenu" + (flipSubmenuLeft ? " flip-left" : "");
+      sub.setAttribute("role", "menu");
+      renderMenuItems(sub, item.children, flipSubmenuLeft);
+
+      wrap.appendChild(trigger);
+      wrap.appendChild(sub);
+      container.appendChild(wrap);
+      continue;
+    }
+
     const btn = document.createElement("button");
     btn.setAttribute("role", "menuitem");
     btn.textContent = item.label ?? "";
@@ -1184,8 +1230,14 @@ async function showContextMenu(items: MenuEntry[], x: number, y: number) {
       contextMenuEl.classList.add("hidden");
       if (item.onClick) await item.onClick();
     });
-    contextMenuEl.appendChild(btn);
+    container.appendChild(btn);
   }
+}
+
+async function showContextMenu(items: MenuEntry[], x: number, y: number) {
+  contextMenuEl.innerHTML = "";
+  const flipLeft = x + 410 > window.innerWidth;
+  renderMenuItems(contextMenuEl, items, flipLeft);
 
   contextMenuEl.classList.remove("hidden");
   const rect = contextMenuEl.getBoundingClientRect();
@@ -1199,35 +1251,54 @@ async function showContextMenu(items: MenuEntry[], x: number, y: number) {
 async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number) {
   const isSleeping = state.sleepingIds.includes(svc.id);
   const unread = state.unreadCounts[svc.id] || 0;
-  const entries: MenuEntry[] = [
-    ...(unread > 0
-      ? [
-          {
-            label: `Mark as read (${unread})`,
-            onClick: async () => {
-              await closeAllOverlays();
-              await invoke("mark_service_read", { id: svc.id });
-            },
-          },
-        ]
-      : [
-          {
-            label: "Mark as read",
-            onClick: async () => {
-              await closeAllOverlays();
-              await invoke("mark_service_read", { id: svc.id });
-            },
-          },
-        ]),
-    {
-      label: isSleeping ? "Wake in background" : "Put to sleep (free RAM)",
+
+  const items = getEffectiveRailItems();
+  const parentFolder = items.find(
+    (it): it is Extract<RailItem, { kind: "folder" }> =>
+      it.kind === "folder" && it.serviceIds.includes(svc.id)
+  );
+  const folders = items.filter(
+    (it): it is Extract<RailItem, { kind: "folder" }> => it.kind === "folder"
+  );
+  const folderEntries: MenuEntry[] = [];
+  if (parentFolder) {
+    folderEntries.push({
+      label: `Move out of "${parentFolder.name}"`,
       onClick: async () => {
         await closeAllOverlays();
-        if (isSleeping) {
-          await wakeServiceBackground(svc.id);
-        } else {
-          await sleepService(svc.id);
-        }
+        await moveServiceOutOfFolder(svc.id);
+      },
+    });
+  } else if (folders.length > 0) {
+    for (const f of folders.slice(0, 4)) {
+      folderEntries.push({
+        label: `Move into folder → ${f.name}`,
+        onClick: async () => {
+          await closeAllOverlays();
+          await moveServiceIntoFolder(svc.id, f.id);
+        },
+      });
+    }
+  }
+
+  const serviceSettingsSubmenu: MenuEntry[] = [
+    {
+      label: "Customize & sleep rules…",
+      onClick: () => openServiceSettingsModal(svc.id),
+    },
+    {
+      label: unread > 0 ? `Mark as read (${unread})` : "Mark as read",
+      onClick: async () => {
+        await closeAllOverlays();
+        await invoke("mark_service_read", { id: svc.id });
+      },
+    },
+    {
+      label: svc.audioMuted ? "Unmute tab audio" : "Mute tab audio",
+      onClick: async () => {
+        await closeAllOverlays();
+        state = await invoke<AppStateSnapshot>("toggle_service_audio_mute", { id: svc.id });
+        renderSidebar();
       },
     },
     {
@@ -1242,49 +1313,8 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
         renderSidebar();
       },
     },
-    {
-      label: svc.audioMuted ? "Unmute tab audio" : "Mute tab audio",
-      onClick: async () => {
-        await closeAllOverlays();
-        state = await invoke<AppStateSnapshot>("toggle_service_audio_mute", { id: svc.id });
-        renderSidebar();
-      },
-    },
-    {
-      label: "Customize name, tag & color…",
-      onClick: () => openServiceSettingsModal(svc.id),
-    },
-    ...(() => {
-      const items = getEffectiveRailItems();
-      const parentFolder = items.find(
-        (it): it is Extract<RailItem, { kind: "folder" }> =>
-          it.kind === "folder" && it.serviceIds.includes(svc.id)
-      );
-      const folders = items.filter(
-        (it): it is Extract<RailItem, { kind: "folder" }> => it.kind === "folder"
-      );
-      const folderEntries: MenuEntry[] = [];
-      if (parentFolder) {
-        folderEntries.push({
-          label: `Move out of "${parentFolder.name}"`,
-          onClick: async () => {
-            await closeAllOverlays();
-            await moveServiceOutOfFolder(svc.id);
-          },
-        });
-      } else if (folders.length > 0) {
-        for (const f of folders.slice(0, 4)) {
-          folderEntries.push({
-            label: `Move into folder → ${f.name}`,
-            onClick: async () => {
-              await closeAllOverlays();
-              await moveServiceIntoFolder(svc.id, f.id);
-            },
-          });
-        }
-      }
-      return folderEntries;
-    })(),
+    ...(folderEntries.length > 0 ? [{ sep: true }, ...folderEntries] : []),
+    { sep: true },
     {
       label: "Open in default browser",
       onClick: async () => {
@@ -1299,12 +1329,30 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
         await closeAllOverlays();
       },
     },
+  ];
+
+  const entries: MenuEntry[] = [
+    {
+      label: isSleeping ? "Wake in background" : "Put to sleep (free RAM)",
+      onClick: async () => {
+        await closeAllOverlays();
+        if (isSleeping) {
+          await wakeServiceBackground(svc.id);
+        } else {
+          await sleepService(svc.id);
+        }
+      },
+    },
     {
       label: "Refresh service",
       onClick: async () => {
         await closeAllOverlays();
         await reloadService(svc.id);
       },
+    },
+    {
+      label: `${svc.name} settings`,
+      children: serviceSettingsSubmenu,
     },
     { sep: true },
     {
@@ -1739,6 +1787,18 @@ setSleepModeEl.querySelectorAll("button").forEach((btn) => {
     if (mode) void saveSettingsPatch({ sleepMode: mode });
   });
 });
+setDefaultSleepEl.addEventListener("change", () => {
+  const secs = Number(setDefaultSleepEl.value) || 0;
+  void saveSettingsPatch({ defaultAutoSleepSeconds: secs > 0 ? secs : null });
+});
+svcEditSleepEl.addEventListener("change", () => {
+  const isCustom = svcEditSleepEl.value === "custom";
+  svcEditSleepCustomEl.classList.toggle("hidden", !isCustom);
+  if (isCustom && !svcEditSleepCustomEl.value) {
+    svcEditSleepCustomEl.value = "30";
+    svcEditSleepCustomEl.focus();
+  }
+});
 setGlobalHotkeyEl.addEventListener("change", () => {
   void saveSettingsPatch({ globalHotkeyEnabled: setGlobalHotkeyEl.checked });
 });
@@ -1866,7 +1926,12 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       darkMode: editingDarkMode,
       muted: svcEditMutedEl.checked,
       muteDuringQuietHours: svcEditQuietEl.checked,
-      autoSleepMinutes: Number(svcEditSleepEl.value) || 0,
+      autoSleepSeconds:
+        svcEditSleepEl.value === "custom"
+          ? Math.max(5, Number(svcEditSleepCustomEl.value) || 30)
+          : Number(svcEditSleepEl.value) || 0,
+      sleepOnMinimize: svcEditSleepMinEl.checked,
+      startAsleep: svcEditStartAsleepEl.checked,
       group: svcEditGroupEl.value.trim() || null,
       dividerAfter: svcEditDividerEl.checked,
       customCss: svcEditCssEl.value,

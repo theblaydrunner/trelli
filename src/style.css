@@ -1130,6 +1130,44 @@ kbd {
   margin: 4px 2px;
 }
 
+.context-submenu-wrap {
+  position: relative;
+}
+
+.context-submenu-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.context-submenu {
+  position: absolute;
+  top: -5px;
+  left: calc(100% + 4px);
+  min-width: 205px;
+  background: var(--glass-modal);
+  backdrop-filter: blur(26px) saturate(165%);
+  border: 1px solid var(--border-specular);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  display: none;
+  flex-direction: column;
+  z-index: 210;
+}
+
+.context-submenu.flip-left {
+  left: auto;
+  right: calc(100% + 4px);
+}
+
+.context-submenu-wrap:hover > .context-submenu,
+.context-submenu-wrap.open > .context-submenu {
+  display: flex;
+}
+
 /* ===== Icon Pack Selector in Settings ===== */
 .setting-block {
   padding: 14px;

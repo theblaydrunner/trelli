@@ -281,16 +281,44 @@
             </div>
             <div class="setting-row-compact">
               <div>
-                <div class="setting-title">Auto-sleep idle tab (save RAM)</div>
-                <div class="setting-desc">Middle-click any icon to sleep manually, or set an idle timer.</div>
+                <div class="setting-title">Auto-sleep after leaving tab</div>
+                <div class="setting-desc">Countdown starts the moment you switch away from this app.</div>
               </div>
-              <select id="svc-edit-sleep" class="select-input">
-                <option value="0">Never (stay active)</option>
-                <option value="15">After 15 min</option>
-                <option value="30">After 30 min</option>
-                <option value="60">After 1 hour</option>
-                <option value="120">After 2 hours</option>
-              </select>
+              <div style="display:flex;align-items:center;gap:6px">
+                <select id="svc-edit-sleep" class="select-input">
+                  <option value="0">Never (or global)</option>
+                  <option value="15">After 15 sec</option>
+                  <option value="20">After 20 sec</option>
+                  <option value="30">After 30 sec</option>
+                  <option value="60">After 1 min</option>
+                  <option value="300">After 5 min</option>
+                  <option value="900">After 15 min</option>
+                  <option value="1800">After 30 min</option>
+                  <option value="3600">After 1 hour</option>
+                  <option value="custom">Custom (sec)…</option>
+                </select>
+                <input id="svc-edit-sleep-custom" class="text-input hidden" type="number" min="5" max="86400" placeholder="sec" style="width:74px;padding:6px 8px" />
+              </div>
+            </div>
+            <div class="setting-row-compact">
+              <div>
+                <div class="setting-title">Sleep when minimized / closed to tray</div>
+                <div class="setting-desc">Automatically hibernate this app when Trelli hides to tray (skips active calls).</div>
+              </div>
+              <label class="switch">
+                <input id="svc-edit-sleep-min" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="setting-row-compact">
+              <div>
+                <div class="setting-title">Start asleep on launch (0 MiB)</div>
+                <div class="setting-desc">Keep this app hibernated when Trelli opens until you click it.</div>
+              </div>
+              <label class="switch">
+                <input id="svc-edit-start-asleep" type="checkbox" />
+                <span class="slider"></span>
+              </label>
             </div>
           </section>
 
@@ -435,6 +463,22 @@
                     <button type="button" data-sleep="deep">Deep (0 MiB)</button>
                     <button type="button" data-sleep="fast">Fast (Instant)</button>
                   </div>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Default auto-sleep for background tabs</div>
+                    <div class="setting-desc">Automatically hibernate inactive services after leaving them (override any app in its Customize menu).</div>
+                  </div>
+                  <select id="set-default-sleep" class="select-input">
+                    <option value="0">Never (stay active)</option>
+                    <option value="20">After 20 sec</option>
+                    <option value="30">After 30 sec</option>
+                    <option value="60">After 1 min</option>
+                    <option value="300">After 5 min</option>
+                    <option value="900">After 15 min</option>
+                    <option value="1800">After 30 min</option>
+                  </select>
                 </div>
 
                 <div class="setting-row">

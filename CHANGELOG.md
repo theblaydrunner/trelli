@@ -2,6 +2,16 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.4] - 2026-12-15
+### Added
+- **Seconds-Accurate Per-Service Auto-Sleep:** Set idle hibernation in seconds or minutes (*15s, 20s, 30s, 1m, 5m, 15m, 30m, 1h*, or any custom second count) per service — plus a **Global Default Auto-Sleep** in *Settings → General*. The countdown starts the exact moment you leave a tab, checked every 5s with 0% CPU.
+- **Sleep When Minimized / Closed to Tray:** Per-service toggle to automatically hibernate non-essential apps (e.g. ChatGPT, Claude, Gemini, Gmail, Outlook) 3 seconds after minimizing or closing Trelli to tray while keeping WhatsApp/Messenger awake for calls & messages.
+- **Start Asleep on Launch (`0 MiB`):** Per-service toggle so less-frequent apps stay hibernated on boot until you actually click them.
+
+### Improved
+- **Cleaner Nested Right-Click Menu:** Moved per-service power options (*Customize & sleep rules…*, *Mark as read*, *Mute tab audio*, *Split-View*, *Move to folder*, *Open in browser*, *Copy URL*) into a nested **`<Service> settings ▸`** submenu so right-clicking an icon stays super compact.
+- **Removed Red Mute Badge:** Removed the loud red `🔇` overlay badge from muted sidebar icons for a cleaner rail.
+
 ## [1.2.3] - 2026-12-15
 ### Improved
 - **Visual Icon/Separator Drag Ghost & Glowing Drop Indicator:** Dragging a service, separator, or folder now clones the actual visual icon/separator line with a soft drop shadow (zero text pills), calculates exact before/after midpoint slots across every gap so separators drop smoothly between any two icons, and renders a glowing accent drop-slot bar with end-cap dots showing the exact landing spot.

@@ -260,6 +260,64 @@ fn sleep_webview_by_mode(app: &AppHandle, id: &str, sleep_mode: &str) {
     }
 }
 
+fn effective_auto_sleep_secs(svc: &ServiceInstance, global_default: Option<u32>) -> Option<u32> {
+    if let Some(s) = svc.auto_sleep_seconds {
+        return if s > 0 { Some(s) } else { None };
+    }
+    if let Some(m) = svc.auto_sleep_minutes.filter(|&m| m > 0) {
+        return Some(m.saturating_mul(60));
+    }
+    global_default.filter(|&s| s > 0)
+}
+
+fn schedule_minimize_sleep(app: AppHandle) {
+    std::thread::spawn(move || {
+        // Short 3s grace window so rapid hide/show toggles don't thrash webviews
+        std::thread::sleep(Duration::from_secs(3));
+        let still_hidden = app
+            .get_window("main")
+            .map(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
+            .unwrap_or(false);
+        if !still_hidden {
+            return;
+        }
+        let (to_sleep, sleep_mode) = {
+            let state = app.state::<AppState>();
+            let inner = state.inner.lock().expect("state lock poisoned");
+            let list: Vec<String> = inner
+                .config
+                .services
+                .iter()
+                .filter(|s| s.sleep_on_minimize && !inner.sleeping_ids.contains(&s.id))
+                .map(|s| s.id.clone())
+                .collect();
+            (list, inner.config.settings.sleep_mode.clone())
+        };
+        if to_sleep.is_empty() {
+            return;
+        }
+        let mut actually_slept = Vec::new();
+        for id in to_sleep {
+            if webviews::is_service_playing_audio(&app, &id) {
+                continue;
+            }
+            sleep_webview_by_mode(&app, &id, &sleep_mode);
+            actually_slept.push(id);
+        }
+        if !actually_slept.is_empty() {
+            {
+                let state = app.state::<AppState>();
+                let mut inner = state.inner.lock().expect("state lock poisoned");
+                for id in actually_slept {
+                    inner.sleeping_ids.insert(id);
+                }
+            }
+            schedule_memory_trim();
+            refresh_tray_and_badges(&app);
+        }
+    });
+}
+
 pub fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_window("main") {
         let is_visible = win.is_visible().unwrap_or(false);
@@ -273,6 +331,7 @@ pub fn toggle_main_window(app: &AppHandle) {
             let _ = win.hide();
             webviews::set_all_memory_target_low(app, &services, true);
             sync_island_from_state(app);
+            schedule_minimize_sleep(app.clone());
             schedule_memory_trim();
         } else {
             let _ = win.unminimize();
@@ -311,6 +370,9 @@ struct UpdateServicePayload {
     muted: Option<bool>,
     mute_during_quiet_hours: Option<bool>,
     auto_sleep_minutes: Option<u32>,
+    auto_sleep_seconds: Option<u32>,
+    sleep_on_minimize: Option<bool>,
+    start_asleep: Option<bool>,
     group: Option<String>,
     divider_after: Option<bool>,
     custom_css: Option<String>,
@@ -359,6 +421,9 @@ async fn add_service(
             audio_muted: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
+            auto_sleep_seconds: None,
+            sleep_on_minimize: false,
+            start_asleep: false,
             isolated_profile: has_duplicate,
             group: None,
             divider_after: false,
@@ -413,7 +478,12 @@ async fn switch_service(
             return Err("Service not found".into());
         }
         inner.sleeping_ids.remove(&id);
-        inner.last_active.insert(id.clone(), Instant::now());
+        let now = Instant::now();
+        // Stamp the service we are LEAVING so its idle auto-sleep countdown starts right now!
+        if let Some(prev_id) = inner.config.active_service_id.clone() {
+            inner.last_active.insert(prev_id, now);
+        }
+        inner.last_active.insert(id.clone(), now);
         inner.config.active_service_id = Some(id);
         inner.overlay_open = false;
         save_config(&app, &inner.config)?;
@@ -642,6 +712,17 @@ async fn update_service(
             svc.mute_during_quiet_hours = mq;
         }
         svc.auto_sleep_minutes = payload.auto_sleep_minutes.filter(|&m| m > 0);
+        if let Some(secs) = payload.auto_sleep_seconds {
+            svc.auto_sleep_seconds = if secs > 0 { Some(secs) } else { None };
+            // Clear legacy minutes field once seconds is explicitly saved
+            svc.auto_sleep_minutes = None;
+        }
+        if let Some(som) = payload.sleep_on_minimize {
+            svc.sleep_on_minimize = som;
+        }
+        if let Some(sa) = payload.start_asleep {
+            svc.start_asleep = sa;
+        }
         svc.group = payload.group.filter(|g| !g.trim().is_empty());
         if let Some(div) = payload.divider_after {
             svc.divider_after = div;
@@ -1386,7 +1467,7 @@ pub fn run() {
             let now = Instant::now();
             for s in &services {
                 last_active.insert(s.id.clone(), now);
-                if lazy_startup && active_id.as_deref() != Some(s.id.as_str()) {
+                if (lazy_startup || s.start_asleep) && active_id.as_deref() != Some(s.id.as_str()) {
                     initial_sleeping.insert(s.id.clone());
                 }
             }
@@ -1530,7 +1611,9 @@ pub fn run() {
                             if let Some(w) = evt_handle.get_window("main") {
                                 let is_min = w.is_minimized().unwrap_or(false);
                                 let is_max = w.is_maximized().unwrap_or(false);
-                                if !is_min {
+                                if is_min {
+                                    schedule_minimize_sleep(evt_handle.clone());
+                                } else {
                                     inner.config.settings.window_maximized = is_max;
                                     if !is_max {
                                         if let Ok(pos) = w.outer_position() {
@@ -1584,6 +1667,7 @@ pub fn run() {
                             };
                             webviews::set_all_memory_target_low(&evt_handle, &svcs, true);
                             sync_island_from_state(&evt_handle);
+                            schedule_minimize_sleep(evt_handle.clone());
                             schedule_memory_trim();
                         } else if confirm_quit {
                             api.prevent_close();
@@ -1594,25 +1678,26 @@ pub fn run() {
                 });
             }
 
-            // Single lightweight idle auto-sleep reaper (checks every 60s, zero per-service timers)
+            // Lightweight idle auto-sleep reaper (5s resolution for seconds-accurate timers, 0% CPU)
             let reaper_handle = handle.clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(60));
+                std::thread::sleep(Duration::from_secs(5));
                 let to_sleep: Vec<String> = {
                     let state = reaper_handle.state::<AppState>();
                     let inner = state.inner.lock().expect("state lock poisoned");
                     let now = Instant::now();
+                    let global_default = inner.config.settings.default_auto_sleep_seconds;
                     inner
                         .config
                         .services
                         .iter()
                         .filter(|s| {
-                            let Some(mins) = s.auto_sleep_minutes else {
+                            let Some(secs) = effective_auto_sleep_secs(s, global_default) else {
                                 return false;
                             };
-                            if mins == 0
-                                || inner.sleeping_ids.contains(&s.id)
-                                || inner.config.active_service_id.as_deref()
+                            if inner.sleeping_ids.contains(&s.id)
+                                || inner.config.active_service_id.as_deref() == Some(s.id.as_str())
+                                || inner.config.settings.split_service_id.as_deref()
                                     == Some(s.id.as_str())
                             {
                                 return false;
@@ -1620,10 +1705,7 @@ pub fn run() {
                             inner
                                 .last_active
                                 .get(&s.id)
-                                .map(|t| {
-                                    now.duration_since(*t)
-                                        >= Duration::from_secs(u64::from(mins) * 60)
-                                })
+                                .map(|t| now.duration_since(*t) >= Duration::from_secs(u64::from(secs)))
                                 .unwrap_or(false)
                         })
                         .map(|s| s.id.clone())

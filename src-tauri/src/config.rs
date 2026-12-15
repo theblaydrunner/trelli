@@ -31,9 +31,18 @@ pub struct ServiceInstance {
     pub audio_muted: bool,
     #[serde(default)]
     pub mute_during_quiet_hours: bool,
-    /// Optional idle auto-sleep timer in minutes (None or 0 = never sleep).
+    /// Optional idle auto-sleep timer in minutes (legacy, migrated via effective_auto_sleep_seconds).
     #[serde(default)]
     pub auto_sleep_minutes: Option<u32>,
+    /// Optional idle auto-sleep timer in seconds (e.g. 20, 30, 60, 300). 0 or None = use global default / never.
+    #[serde(default)]
+    pub auto_sleep_seconds: Option<u32>,
+    /// Automatically sleep this service when Trelli is minimized or closed to tray.
+    #[serde(default)]
+    pub sleep_on_minimize: bool,
+    /// Start this service asleep (0 MiB) when Trelli launches; wakes cleanly on click.
+    #[serde(default)]
+    pub start_asleep: bool,
     /// When true, uses a dedicated WebView2 data_directory (for 2nd+ accounts of the same service).
     /// When false, shares the single low-RAM WebView2 engine (~50% less RAM across unique apps).
     #[serde(default)]
@@ -166,6 +175,9 @@ pub struct AppSettings {
     /// `"deep"` (close webview = 0 MiB) | `"fast"` (TrySuspend = instant resume)
     #[serde(default = "default_sleep_mode")]
     pub sleep_mode: String,
+    /// Optional global default idle auto-sleep in seconds for services without a per-service timer.
+    #[serde(default)]
+    pub default_auto_sleep_seconds: Option<u32>,
     #[serde(default = "default_true")]
     pub global_hotkey_enabled: bool,
     #[serde(default)]
@@ -310,6 +322,7 @@ impl Default for AppSettings {
             preferred_cam_id: None,
             preferred_speaker_id: None,
             sleep_mode: default_sleep_mode(),
+            default_auto_sleep_seconds: None,
             global_hotkey_enabled: true,
             active_workspace: None,
             auto_sleep_hidden_workspace: false,
@@ -601,6 +614,9 @@ mod tests {
             audio_muted: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
+            auto_sleep_seconds: None,
+            sleep_on_minimize: false,
+            start_asleep: false,
             isolated_profile: false,
             group: None,
             divider_after: false,
@@ -628,6 +644,9 @@ mod tests {
             audio_muted: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
+            auto_sleep_seconds: None,
+            sleep_on_minimize: false,
+            start_asleep: false,
             isolated_profile: false,
             group: None,
             divider_after: true,

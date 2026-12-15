@@ -14,6 +14,9 @@ export interface ServiceInstance {
   audioMuted: boolean;
   muteDuringQuietHours: boolean;
   autoSleepMinutes?: number | null;
+  autoSleepSeconds?: number | null;
+  sleepOnMinimize: boolean;
+  startAsleep: boolean;
   isolatedProfile: boolean;
   group?: string | null;
   dividerAfter: boolean;
@@ -116,6 +119,7 @@ export interface AppSettings {
   preferredCamId?: string | null;
   preferredSpeakerId?: string | null;
   sleepMode: "deep" | "fast";
+  defaultAutoSleepSeconds?: number | null;
   globalHotkeyEnabled: boolean;
   activeWorkspace?: string | null;
   autoSleepHiddenWorkspace: boolean;
