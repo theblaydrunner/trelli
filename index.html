@@ -57,6 +57,11 @@
             <span id="titlebar-active-dot" class="pill-dot"></span>
             <span id="titlebar-active-name"></span>
           </span>
+          <button id="titlebar-split-pill" class="titlebar-pill split-pill hidden" title="Click to close Split-View">
+            <span>◫</span>
+            <span id="titlebar-split-name"></span>
+            <span style="opacity:0.7">×</span>
+          </button>
         </div>
 
         <div class="titlebar-right">
@@ -80,7 +85,7 @@
 
       <div id="workspace">
         <aside id="sidebar" aria-label="Services">
-          <div id="island-grip" class="island-grip" title="Drag Dynamic Island left or right">⋮⋮</div>
+          <div id="workspace-switcher" class="workspace-switcher hidden" aria-label="Workspace profiles"></div>
           <nav id="service-list" class="service-list" aria-label="Added services"></nav>
           <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize"></div>
 
@@ -245,6 +250,11 @@
                 <button type="button" data-dm="force-dark">Force Dark CSS</button>
               </div>
             </div>
+
+            <div class="field">
+              <label for="svc-edit-css">Custom CSS <span class="muted">(optional — hide clutter or tweak site styling)</span></label>
+              <textarea id="svc-edit-css" class="text-input css-textarea" rows="3" placeholder="/* e.g. .sidebar { display: none !important; } */"></textarea>
+            </div>
           </section>
 
           <section class="panel-group">
@@ -381,6 +391,28 @@
 
                 <div class="setting-row adv-only">
                   <div>
+                    <div class="setting-title">Global summon hotkey (<code>Ctrl + Alt + T</code>)</div>
+                    <div class="setting-desc">Show or hide Trelli instantly from anywhere in Windows.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-global-hotkey" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Auto-sleep hidden workspace groups</div>
+                    <div class="setting-desc">When switching Workspace Profiles (e.g. Work → Personal), automatically sleep hidden groups (skips active calls).</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-auto-sleep-ws" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
                     <div class="setting-title">Confirm dialog on quit</div>
                     <div class="setting-desc">Ask before fully exiting Trelli from the system tray or window close.</div>
                   </div>
@@ -393,6 +425,17 @@
 
               <div class="settings-group">
                 <div class="settings-group-header">Performance &amp; RAM Engine</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Sleep mode strategy</div>
+                    <div class="setting-desc"><strong>Deep</strong> frees 100% renderer RAM (reloads on wake); <strong>Fast</strong> suspends JS via WebView2 <code>TrySuspend</code> for instant zero-reload resume.</div>
+                  </div>
+                  <div class="segmented" id="set-sleep-mode">
+                    <button type="button" data-sleep="deep">Deep (0 MiB)</button>
+                    <button type="button" data-sleep="fast">Fast (Instant)</button>
+                  </div>
+                </div>
 
                 <div class="setting-row">
                   <div>
@@ -989,6 +1032,15 @@
               </div>
 
               <div class="storage-box">
+                <div class="section-label">Disk Cache &amp; Profile Storage</div>
+                <div id="storage-cache-summary" class="pane-intro">Calculating profile &amp; cache footprint…</div>
+                <div class="backup-actions">
+                  <button id="btn-clear-cache" class="primary-btn">Clear Cache (Keep Logins)</button>
+                  <button id="btn-refresh-storage" class="ghost-btn">Recalculate</button>
+                </div>
+              </div>
+
+              <div class="storage-box">
                 <div class="section-label">Backup &amp; Restore Settings</div>
                 <p class="pane-intro">Export your services, groups, themes, layouts, and preferences as a local JSON file — or restore them on a new PC.</p>
                 <div class="backup-actions">
@@ -1002,6 +1054,8 @@
             <div class="settings-pane" data-pane="shortcuts">
               <h3>Keyboard Shortcuts</h3>
               <div class="shortcut-list">
+                <div class="shortcut-row"><span>Global summon / hide Trelli</span><kbd>Ctrl + Alt + T</kbd></div>
+                <div class="shortcut-row"><span>Jump to next unread service</span><kbd>Ctrl + U</kbd></div>
                 <div class="shortcut-row"><span>Quick Switcher (Command Palette)</span><kbd>Ctrl + K</kbd></div>
                 <div class="shortcut-row"><span>Switch to service 1–9</span><kbd>Ctrl + 1..9</kbd></div>
                 <div class="shortcut-row"><span>Put service to sleep</span><kbd>Middle-Click</kbd></div>

@@ -179,6 +179,156 @@ pub fn pick_folder_dialog() -> Option<String> {
     None
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStats {
+    pub total_mb: f64,
+    pub cache_mb: f64,
+}
+
+const SAFE_CACHE_DIR_NAMES: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "GrShaderCache",
+    "GraphiteDawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "CacheStorage",
+    "ShaderCache",
+];
+
+fn dir_size_bytes(path: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&p));
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn walk_storage(path: &std::path::Path, in_cache: bool, total: &mut u64, cache: &mut u64) {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            let name = entry.file_name();
+            let is_cache_dir = in_cache
+                || name
+                    .to_str()
+                    .map(|n| SAFE_CACHE_DIR_NAMES.contains(&n))
+                    .unwrap_or(false);
+            walk_storage(&p, is_cache_dir, total, cache);
+        } else {
+            let sz = meta.len();
+            *total = total.saturating_add(sz);
+            if in_cache {
+                *cache = cache.saturating_add(sz);
+            }
+        }
+    }
+}
+
+pub fn inspect_profile_storage(profiles_dir: &std::path::Path) -> StorageStats {
+    let mut total = 0u64;
+    let mut cache = 0u64;
+    if profiles_dir.is_dir() {
+        walk_storage(profiles_dir, false, &mut total, &mut cache);
+    }
+    let to_mb = |b: u64| ((b as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
+    StorageStats {
+        total_mb: to_mb(total),
+        cache_mb: to_mb(cache),
+    }
+}
+
+fn clear_caches_recursive(path: &std::path::Path, freed: &mut u64) {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let is_cache = entry
+            .file_name()
+            .to_str()
+            .map(|n| SAFE_CACHE_DIR_NAMES.contains(&n))
+            .unwrap_or(false);
+        if is_cache {
+            let sz = dir_size_bytes(&p);
+            if std::fs::remove_dir_all(&p).is_ok() {
+                *freed = freed.saturating_add(sz);
+            }
+        } else {
+            clear_caches_recursive(&p, freed);
+        }
+    }
+}
+
+/// Clears only Chromium cache directories inside `profiles/` — never touches Cookies, Local Storage, or logins.
+pub fn clear_profile_caches(profiles_dir: &std::path::Path) -> f64 {
+    let mut freed = 0u64;
+    if profiles_dir.is_dir() {
+        clear_caches_recursive(profiles_dir, &mut freed);
+    }
+    ((freed as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0
+}
+
+/// Registers a native Win32 global hotkey (`Ctrl+Alt+T`) on a lightweight background thread
+/// to summon or hide Trelli from anywhere in Windows (zero extra crates).
+#[cfg(windows)]
+pub fn start_global_hotkey_listener(
+    app: tauri::AppHandle,
+    enabled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::sync::atomic::Ordering;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+
+    std::thread::spawn(move || unsafe {
+        let mods = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_NOREPEAT.0);
+        // 0x54 = 'T'
+        if RegisterHotKey(None, 1, mods, 0x54).is_err() {
+            return;
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_HOTKEY && msg.wParam.0 == 1 && enabled.load(Ordering::Relaxed) {
+                crate::toggle_main_window(&app);
+            }
+        }
+        let _ = UnregisterHotKey(None, 1);
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_global_hotkey_listener(
+    _app: tauri::AppHandle,
+    _enabled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+}
+
 #[cfg(not(windows))]
 pub fn collect_ram_stats() -> RamStats {
     RamStats {

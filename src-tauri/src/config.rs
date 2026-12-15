@@ -42,6 +42,8 @@ pub struct ServiceInstance {
     pub group: Option<String>,
     #[serde(default)]
     pub divider_after: bool,
+    #[serde(default)]
+    pub custom_css: Option<String>,
 }
 
 fn default_zoom() -> f64 {
@@ -161,6 +163,27 @@ pub struct AppSettings {
     pub preferred_cam_id: Option<String>,
     #[serde(default)]
     pub preferred_speaker_id: Option<String>,
+    /// `"deep"` (close webview = 0 MiB) | `"fast"` (TrySuspend = instant resume)
+    #[serde(default = "default_sleep_mode")]
+    pub sleep_mode: String,
+    #[serde(default = "default_true")]
+    pub global_hotkey_enabled: bool,
+    #[serde(default)]
+    pub active_workspace: Option<String>,
+    #[serde(default)]
+    pub auto_sleep_hidden_workspace: bool,
+    #[serde(default)]
+    pub split_service_id: Option<String>,
+    #[serde(default)]
+    pub window_x: Option<i32>,
+    #[serde(default)]
+    pub window_y: Option<i32>,
+    #[serde(default)]
+    pub window_w: Option<u32>,
+    #[serde(default)]
+    pub window_h: Option<u32>,
+    #[serde(default)]
+    pub window_maximized: bool,
     #[serde(default = "default_true")]
     pub show_shortcut_hints: bool,
     #[serde(default = "default_true")]
@@ -231,6 +254,10 @@ fn default_notif_sound() -> String {
     "glass-drop".to_string()
 }
 
+fn default_sleep_mode() -> String {
+    "deep".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -282,6 +309,16 @@ impl Default for AppSettings {
             preferred_mic_id: None,
             preferred_cam_id: None,
             preferred_speaker_id: None,
+            sleep_mode: default_sleep_mode(),
+            global_hotkey_enabled: true,
+            active_workspace: None,
+            auto_sleep_hidden_workspace: false,
+            split_service_id: None,
+            window_x: None,
+            window_y: None,
+            window_w: None,
+            window_h: None,
+            window_maximized: false,
             show_shortcut_hints: true,
             confirm_before_remove: true,
         }
@@ -486,6 +523,7 @@ mod tests {
             isolated_profile: false,
             group: None,
             divider_after: false,
+            custom_css: None,
         };
         assert_eq!(resolved_profile_folder(&svc), "shared");
         svc.isolated_profile = true;

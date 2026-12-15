@@ -68,13 +68,16 @@ fn service_init_script(
     mic_id: Option<&str>,
     cam_id: Option<&str>,
     speaker_id: Option<&str>,
+    custom_css: Option<&str>,
 ) -> String {
     let mic_json = serde_json::to_string(&mic_id).unwrap_or_else(|_| "null".into());
     let cam_json = serde_json::to_string(&cam_id).unwrap_or_else(|_| "null".into());
     let spk_json = serde_json::to_string(&speaker_id).unwrap_or_else(|_| "null".into());
+    let css_json = serde_json::to_string(&custom_css.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function() {{
   const STYLE_ID = 'trelli-force-dark-style';
+  const CUSTOM_CSS_ID = 'trelli-custom-user-css';
   const CSS = `
     html {{
       filter: invert(0.92) hue-rotate(180deg) !important;
@@ -93,6 +96,19 @@ fn service_init_script(
         el.textContent = CSS;
         (document.head || document.documentElement).appendChild(el);
       }}
+    }} else if (el) {{
+      el.remove();
+    }}
+  }};
+  window.__trelliSetCustomCss = function(cssText) {{
+    let el = document.getElementById(CUSTOM_CSS_ID);
+    if (cssText && cssText.trim()) {{
+      if (!el) {{
+        el = document.createElement('style');
+        el.id = CUSTOM_CSS_ID;
+        (document.head || document.documentElement).appendChild(el);
+      }}
+      el.textContent = cssText;
     }} else if (el) {{
       el.remove();
     }}
@@ -141,6 +157,7 @@ fn service_init_script(
   }}
   const applyInitial = () => {{
     if ({force_dark}) window.__trelliSetForceDark(true);
+    window.__trelliSetCustomCss({css_json});
     window.__trelliSetSpellcheck({spellcheck});
   }};
   if (document.documentElement) {{
@@ -252,6 +269,22 @@ pub fn compute_bounds(
     }
 }
 
+pub type RectBounds = (LogicalPosition<f64>, LogicalSize<f64>);
+
+pub fn compute_split_bounds(
+    pos: LogicalPosition<f64>,
+    size: LogicalSize<f64>,
+) -> (RectBounds, RectBounds) {
+    let gap = 2.0;
+    let half_w = ((size.width - gap) / 2.0).max(1.0);
+    let left = (pos, LogicalSize::new(half_w, size.height));
+    let right = (
+        LogicalPosition::new(pos.x + half_w + gap, pos.y),
+        LogicalSize::new((size.width - half_w - gap).max(1.0), size.height),
+    );
+    (left, right)
+}
+
 pub fn content_bounds(
     app: &AppHandle,
     layout: &LayoutMetrics,
@@ -323,6 +356,79 @@ fn apply_memory_target(webview: &tauri::Webview, low: bool) {
 
 #[cfg(not(windows))]
 fn apply_memory_target(_webview: &tauri::Webview, _low: bool) {}
+
+#[cfg(windows)]
+pub fn is_service_playing_audio(app: &AppHandle, service_id: &str) -> bool {
+    use std::sync::mpsc;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows::core::{Interface, BOOL};
+
+    let Some(wv) = app.get_webview(&service_label(service_id)) else {
+        return false;
+    };
+    let (tx, rx) = mpsc::channel();
+    let _ = wv.with_webview(move |platform_wv| unsafe {
+        let mut playing = false;
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                let mut flag = BOOL(0);
+                if core8.IsDocumentPlayingAudio(&mut flag).is_ok() {
+                    playing = flag.as_bool();
+                }
+            }
+        }
+        let _ = tx.send(playing);
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(120))
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+pub fn is_service_playing_audio(_app: &AppHandle, _service_id: &str) -> bool {
+    false
+}
+
+/// Fast Sleep via `ICoreWebView2_3::TrySuspend` — freezes JS/timers to minimal RAM with instant resume.
+#[cfg(windows)]
+pub fn suspend_service_webview(app: &AppHandle, service_id: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows::core::Interface;
+
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        let _ = wv.hide();
+        let _ = wv.with_webview(|platform_wv| unsafe {
+            if let Ok(core) = platform_wv.controller().CoreWebView2() {
+                if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = core3.TrySuspend(&handler);
+                }
+            }
+        });
+    }
+}
+
+#[cfg(not(windows))]
+pub fn suspend_service_webview(_app: &AppHandle, _service_id: &str) {}
+
+#[cfg(windows)]
+pub fn resume_service_webview(app: &AppHandle, service_id: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use windows::core::Interface;
+
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        let _ = wv.with_webview(|platform_wv| unsafe {
+            if let Ok(core) = platform_wv.controller().CoreWebView2() {
+                if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    let _ = core3.Resume();
+                }
+            }
+        });
+    }
+}
+
+#[cfg(not(windows))]
+pub fn resume_service_webview(_app: &AppHandle, _service_id: &str) {}
 
 #[cfg(windows)]
 fn apply_webview_audio_mute(webview: &tauri::Webview, muted: bool) {
@@ -407,6 +513,7 @@ fn attach_native_hooks(
                     0x4B => Some("quick-switcher".to_string()), // Ctrl+K
                     0x52 => Some("reload".to_string()),         // Ctrl+R
                     0x4E => Some("add".to_string()),            // Ctrl+N
+                    0x55 => Some("next-unread".to_string()),    // Ctrl+U
                     v if v == VK_OEM_COMMA.0 as u32 => Some("settings".to_string()),
                     v if v == VK_OEM_PLUS.0 as u32 || v == VK_ADD.0 as u32 => {
                         Some("zoom:in".to_string())
@@ -645,6 +752,7 @@ pub fn ensure_service_webview(
         mic_pref.as_deref(),
         cam_pref.as_deref(),
         spk_pref.as_deref(),
+        service.custom_css.as_deref(),
     );
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
@@ -683,18 +791,21 @@ pub fn ensure_service_webview(
             }
 
             if should_keep_in_webview(&url, &popup_base) {
-                let is_oauth_popup = url
+                let is_oauth_or_call_popup = url
                     .host_str()
                     .map(|h| {
                         let l = h.to_ascii_lowercase();
+                        let p = url.path().to_ascii_lowercase();
                         l.contains("accounts.google.com")
                             || l.contains("login.microsoftonline.com")
                             || l.contains("appleid.apple.com")
                             || (popup_base == "messenger.com" && l.ends_with("facebook.com"))
+                            || p.contains("call")
+                            || p.contains("groupcall")
                     })
                     .unwrap_or(false);
 
-                if is_oauth_popup {
+                if is_oauth_or_call_popup {
                     return NewWindowResponse::Allow;
                 }
 
@@ -788,11 +899,21 @@ pub fn apply_service_dark_mode(app: &AppHandle, service_id: &str, dark_mode: &st
     }
 }
 
+pub fn apply_service_custom_css(app: &AppHandle, service_id: &str, css: Option<&str>) {
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        let css_json = serde_json::to_string(&css.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+        let _ = wv.eval(format!(
+            "window.__trelliSetCustomCss && window.__trelliSetCustomCss({css_json});"
+        ));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn sync_visibility(
     app: &AppHandle,
     services: &[ServiceInstance],
     active_service_id: Option<&str>,
+    split_service_id: Option<&str>,
     sleeping_ids: &std::collections::HashSet<String>,
     overlay_open: bool,
     layout: &LayoutMetrics,
@@ -800,45 +921,86 @@ pub fn sync_visibility(
     open_external_in_browser: bool,
 ) {
     let bounds = content_bounds(app, layout).ok();
+    let effective_split = split_service_id.filter(|sid| {
+        Some(*sid) != active_service_id
+            && !sleeping_ids.contains(*sid)
+            && services.iter().any(|s| s.id == *sid)
+    });
+    let split_pair = bounds.map(|(p, s)| compute_split_bounds(p, s));
 
     for svc in services {
         let label = service_label(&svc.id);
         let is_sleeping = sleeping_ids.contains(&svc.id);
-        let is_active = !overlay_open && !is_sleeping && active_service_id == Some(svc.id.as_str());
+        let is_primary =
+            !overlay_open && !is_sleeping && active_service_id == Some(svc.id.as_str());
+        let is_secondary =
+            !overlay_open && !is_sleeping && effective_split == Some(svc.id.as_str());
+        let target_bounds = if is_primary && effective_split.is_some() {
+            split_pair.map(|(l, _)| l)
+        } else if is_secondary {
+            split_pair.map(|(_, r)| r)
+        } else {
+            bounds
+        };
 
         if let Some(wv) = app.get_webview(&label) {
             if is_sleeping {
-                let _ = wv.close();
+                let _ = wv.hide();
                 continue;
             }
-            if let Some((pos, size)) = bounds {
+            if let Some((pos, size)) = target_bounds {
                 let _ = wv.set_position(pos);
                 let _ = wv.set_size(size);
             }
-            if is_active {
+            if is_primary || is_secondary {
+                resume_service_webview(app, &svc.id);
                 apply_memory_target(&wv, false);
                 let _ = wv.show();
-                let _ = wv.set_focus();
+                if is_primary {
+                    let _ = wv.set_focus();
+                }
             } else {
                 let _ = wv.hide();
                 apply_memory_target(&wv, true);
             }
-        } else if is_active {
+        } else if is_primary || is_secondary {
             let _ =
                 ensure_service_webview(app, svc, layout, policies, open_external_in_browser, true);
+            if let (Some(wv), Some((pos, size))) = (app.get_webview(&label), target_bounds) {
+                let _ = wv.set_position(pos);
+                let _ = wv.set_size(size);
+            }
         }
     }
 }
 
-pub fn resize_all(app: &AppHandle, services: &[ServiceInstance], layout: &LayoutMetrics) {
+pub fn resize_all(
+    app: &AppHandle,
+    services: &[ServiceInstance],
+    active_service_id: Option<&str>,
+    split_service_id: Option<&str>,
+    layout: &LayoutMetrics,
+) {
     let Ok((pos, size)) = content_bounds(app, layout) else {
         return;
     };
+    let effective_split = split_service_id.filter(|sid| {
+        Some(*sid) != active_service_id && services.iter().any(|s| s.id == *sid)
+    });
+    let (left, right) = compute_split_bounds(pos, size);
 
     for svc in services {
         if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
-            let _ = wv.set_position(pos);
-            let _ = wv.set_size(size);
+            let (p, s) = if effective_split.is_some() && active_service_id == Some(svc.id.as_str())
+            {
+                left
+            } else if effective_split == Some(svc.id.as_str()) {
+                right
+            } else {
+                (pos, size)
+            };
+            let _ = wv.set_position(p);
+            let _ = wv.set_size(s);
         }
     }
 }
@@ -1022,6 +1184,10 @@ mod tests {
         m.layout_mode = "floating-island".into();
         let (p, s) = compute_bounds(1200.0, 800.0, &m);
         assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 764.0));
+
+        let ((lp, ls), (rp, rs)) = compute_split_bounds(p, s);
+        assert_eq!((lp.x, lp.y, ls.width, ls.height), (0.0, 36.0, 599.0, 764.0));
+        assert_eq!((rp.x, rp.y, rs.width, rs.height), (601.0, 36.0, 599.0, 764.0));
     }
 
     #[test]

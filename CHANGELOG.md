@@ -2,6 +2,24 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.0] - 2026-12-15
+### Added
+- **Split-View (Side-by-Side 2 Apps):** Right-click any service → **Open side-by-side (Split-View)** to pin a second web app beside your active service (`50/50` split with a 1-click close pill in the titlebar).
+- **Workspace Profiles (*All* / *Personal* / *Work* / Groups):** Automatic pill switcher at the top of the sidebar whenever groups are defined, with an optional **Auto-sleep hidden workspace groups** toggle.
+- **Fast Sleep (`TrySuspend`) vs. Deep Sleep (`wv.close()`):** Choose between **Deep Sleep** (`0 MiB` renderer RAM, reloads on wake) or **Fast Sleep** (`ICoreWebView2_3::TrySuspend`, freezes JS/timers with instant zero-reload resume).
+- **Audio Call Guardrail (`IsDocumentPlayingAudio`):** Idle auto-sleep, workspace auto-sleep, and *Sleep all inactive* now check `ICoreWebView2_8::IsDocumentPlayingAudio` so active voice/video calls or voice notes are NEVER interrupted.
+- **Disk Cache Size Meter & Safe Cache Cleaner:** Inspect total profile & cache size in *Settings → Storage & Backup* and clear Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`, `CacheStorage`) with 1 click while keeping **100% of cookies & logins intact**.
+- **Global Summon Hotkey (`Ctrl + Alt + T`):** Native Win32 `RegisterHotKey` listener (zero extra crates) to summon or hide Trelli from anywhere in Windows (toggleable in *Settings → General*).
+- **Per-Service Custom CSS:** Inject custom CSS per service inside *Customize…* (applied live + persisted across restarts) to hide site clutter or tweak layouts.
+- **Rich Tray Hover Breakdown:** Hovering the Windows system tray icon now lists exact per-app unread counts (e.g. `Trelli — WhatsApp (2), Gmail (1)`).
+- **Window Position, Size & Maximized State Persistence:** Remembers your exact monitor position, window dimensions, and maximized state across restarts.
+- **Jump to Next Unread (`Ctrl + U`):** One keystroke jumps straight to the next service with unread messages.
+- **WhatsApp & Messenger Call Pop-Out Support:** Improved `on_new_window` routing so call pop-out windows never open blank.
+
+### Refactored & Optimized
+- **Modular Frontend & Dead CSS Squash:** Extracted `src/media.ts` and `src/island.ts` out of `src/main.ts`, pruned dead legacy CSS from `src/style.css` and unused DOM nodes from `index.html`, and switched release builds to `opt-level = "z"`.
+- **Fixed Backup Restore Media Sync:** Restoring a `.json` backup now immediately updates live microphone/camera/speaker and global hotkey policies without requiring a restart.
+
 ## [1.1.0] - 2026-12-15
 ### Performance & RAM Engine
 - **Background Low-Memory Target (`ICoreWebView2_19::SetMemoryUsageTargetLevel`):** Inactive tabs (and all tabs when minimized to tray) automatically shift to WebView2's `LOW` memory target — trimming V8 heaps & image caches while keeping WebSockets, live chats, and notifications 100% alive — and instantly revert to `NORMAL` on click.

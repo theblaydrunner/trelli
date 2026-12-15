@@ -1007,16 +1007,6 @@ body,
   color: var(--accent-bright);
 }
 
-.coming-card {
-  padding: 12px 14px;
-  border-radius: 11px;
-  border: 1px dashed var(--border-specular);
-  background: rgba(56, 189, 248, 0.04);
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
 .settings-service-list {
   display: flex;
   flex-direction: column;
@@ -1098,17 +1088,6 @@ kbd {
   background: var(--glass-surface);
   border: 1px solid var(--border-specular);
   color: var(--text-primary);
-}
-
-.about-box {
-  padding: 12px 14px;
-  border-radius: 11px;
-  border: 1px solid var(--border-hairline);
-  background: var(--glass-panel);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
 }
 
 /* Context Menu */
@@ -2893,6 +2872,87 @@ kbd {
   place-items: center;
   pointer-events: none;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* v1.2.0 Workspace Profile Switcher, Split-View Pill & Custom CSS Box */
+.workspace-switcher {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 0 4px 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+:root[data-layout="horizontal-top"] .workspace-switcher,
+:root[data-layout="horizontal-bottom"] .workspace-switcher {
+  flex-direction: row;
+  width: auto;
+  padding: 0 8px 0 0;
+  border-bottom: none;
+  border-right: 1px solid var(--border-hairline);
+}
+
+.ws-chip {
+  border: 1px solid var(--border-hairline);
+  background: var(--glass-surface);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ws-chip:hover {
+  background: var(--glass-surface-hover);
+  color: var(--text-primary);
+}
+
+.ws-chip.active {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+
+.split-pill {
+  cursor: pointer;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-bright);
+}
+
+.split-pill:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.split-badge-pill {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 9px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.css-textarea {
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 12px;
+  resize: vertical;
+  min-height: 62px;
 }
 
 .rule-form {

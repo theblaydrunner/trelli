@@ -17,6 +17,7 @@ export interface ServiceInstance {
   isolatedProfile: boolean;
   group?: string | null;
   dividerAfter: boolean;
+  customCss?: string | null;
 }
 
 export type IconPack = "glass" | "oled-neon" | "vivid" | "mono" | "brand-hq";
@@ -45,6 +46,11 @@ export interface RamStats {
   totalWorkingSetMb: number;
   processCount: number;
   level: "ok" | "warn" | "high";
+}
+
+export interface StorageStats {
+  totalMb: number;
+  cacheMb: number;
 }
 export type ThemeId =
   | "liquid-glass"
@@ -109,6 +115,11 @@ export interface AppSettings {
   preferredMicId?: string | null;
   preferredCamId?: string | null;
   preferredSpeakerId?: string | null;
+  sleepMode: "deep" | "fast";
+  globalHotkeyEnabled: boolean;
+  activeWorkspace?: string | null;
+  autoSleepHiddenWorkspace: boolean;
+  splitServiceId?: string | null;
   showShortcutHints: boolean;
   confirmBeforeRemove: boolean;
 }

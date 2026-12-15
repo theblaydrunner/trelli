@@ -9,6 +9,8 @@ import {
   renderBrandHqGlyph,
   renderServiceGlyph,
 } from "./services";
+import { initIslandOverlayMode } from "./island";
+import { createMediaController } from "./media";
 import { playNotificationSound } from "./sounds";
 import type {
   AppSettings,
@@ -21,6 +23,7 @@ import type {
   LinkRule,
   RamStats,
   ServiceInstance,
+  StorageStats,
   ThemeId,
   TileShape,
   TrayIconStyle,
@@ -80,11 +83,16 @@ let state: AppStateSnapshot = {
     preferredMicId: null,
     preferredCamId: null,
     preferredSpeakerId: null,
+    sleepMode: "deep",
+    globalHotkeyEnabled: true,
+    activeWorkspace: null,
+    autoSleepHiddenWorkspace: false,
+    splitServiceId: null,
     showShortcutHints: true,
     confirmBeforeRemove: true,
   },
   dataDir: "",
-  version: "1.0.0",
+  version: "1.2.0",
   blockedRequests: 0,
   unreadCounts: {},
   sleepingIds: [],
@@ -130,6 +138,14 @@ const svcEditQuietEl = document.getElementById("svc-edit-quiet") as HTMLInputEle
 const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectElement;
 const svcEditGroupEl = document.getElementById("svc-edit-group") as HTMLInputElement;
 const svcEditDividerEl = document.getElementById("svc-edit-divider") as HTMLInputElement;
+const svcEditCssEl = document.getElementById("svc-edit-css") as HTMLTextAreaElement;
+const workspaceSwitcherEl = document.getElementById("workspace-switcher")!;
+const titlebarSplitPill = document.getElementById("titlebar-split-pill")!;
+const titlebarSplitName = document.getElementById("titlebar-split-name")!;
+const setSleepModeEl = document.getElementById("set-sleep-mode")!;
+const setGlobalHotkeyEl = document.getElementById("set-global-hotkey") as HTMLInputElement;
+const setAutoSleepWsEl = document.getElementById("set-auto-sleep-ws") as HTMLInputElement;
+const storageCacheSummaryEl = document.getElementById("storage-cache-summary")!;
 const btnDndEl = document.getElementById("btn-dnd")!;
 const btnUiModeEl = document.getElementById("btn-ui-mode")!;
 const splashScreenEl = document.getElementById("splash-screen")!;
@@ -148,7 +164,6 @@ const ramShellValEl = document.getElementById("ram-shell-val")!;
 const ramServiceListEl = document.getElementById("ram-service-list")!;
 const addressBarEl = document.getElementById("address-bar")!;
 const addrUrlEl = document.getElementById("addr-url") as HTMLInputElement;
-const islandGripEl = document.getElementById("island-grip")!;
 const setSettingsModeEl = document.getElementById("set-settings-mode")!;
 const setExpandedSidebarEl = document.getElementById("set-expanded-sidebar") as HTMLInputElement;
 const setAddressBarEl = document.getElementById("set-address-bar") as HTMLInputElement;
@@ -304,6 +319,49 @@ function applyChromeSettings() {
     titlebarActivePill.classList.add("hidden");
     titlebarActiveName.textContent = "";
   }
+
+  const splitSvc = state.settings.splitServiceId
+    ? state.services.find((s) => s.id === state.settings.splitServiceId && s.id !== state.activeServiceId)
+    : undefined;
+  if (splitSvc) {
+    titlebarSplitPill.classList.remove("hidden");
+    titlebarSplitName.textContent = splitSvc.name;
+  } else {
+    titlebarSplitPill.classList.add("hidden");
+    titlebarSplitName.textContent = "";
+  }
+}
+
+function renderWorkspaceSwitcher() {
+  const groups = Array.from(
+    new Set(state.services.map((s) => (s.group || "").trim()).filter(Boolean))
+  );
+  if (groups.length === 0) {
+    workspaceSwitcherEl.classList.add("hidden");
+    workspaceSwitcherEl.innerHTML = "";
+    return;
+  }
+  workspaceSwitcherEl.classList.remove("hidden");
+  workspaceSwitcherEl.innerHTML = "";
+  const activeWs = state.settings.activeWorkspace || null;
+
+  const makeChip = (label: string, value: string | null) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "ws-chip" + (activeWs === value ? " active" : "");
+    chip.textContent = label;
+    chip.title = value ? `Workspace: ${label}` : "Show all services";
+    chip.addEventListener("click", async () => {
+      state = await invoke<AppStateSnapshot>("set_workspace_profile", { group: value });
+      renderSidebar();
+    });
+    return chip;
+  };
+
+  workspaceSwitcherEl.appendChild(makeChip("All", null));
+  for (const g of groups) {
+    workspaceSwitcherEl.appendChild(makeChip(g, g));
+  }
 }
 
 function isPausedNow(): boolean {
@@ -313,6 +371,7 @@ function isPausedNow(): boolean {
 
 function renderSidebar() {
   applyChromeSettings();
+  renderWorkspaceSwitcher();
   serviceListEl.innerHTML = "";
 
   const silenced = state.settings.globalMute || isPausedNow();
@@ -323,7 +382,12 @@ function renderSidebar() {
       ? "Notifications paused for 1h (click to toggle DND)"
       : "Notifications active (click to toggle DND)";
 
-  state.services.forEach((svc, idx) => {
+  const activeWs = state.settings.activeWorkspace;
+  const visibleServices = activeWs
+    ? state.services.filter((s) => (s.group || "").toLowerCase() === activeWs.toLowerCase())
+    : state.services;
+
+  visibleServices.forEach((svc, idx) => {
     const isSleeping = state.sleepingIds.includes(svc.id);
     const btn = document.createElement("button");
     btn.className =
@@ -348,8 +412,12 @@ function renderSidebar() {
     const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
     const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
     const audioMuteHtml = svc.audioMuted ? `<span class="audio-mute-pill" title="Tab audio muted">🔇</span>` : "";
+    const splitHtml =
+      state.settings.splitServiceId === svc.id && state.activeServiceId !== svc.id
+        ? `<span class="split-badge-pill" title="Pinned in Split-View">◫</span>`
+        : "";
     const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
-    btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${audioMuteHtml}`;
+    btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${audioMuteHtml}${splitHtml}`;
 
     btn.addEventListener("click", () => {
       void switchService(svc.id);
@@ -416,7 +484,7 @@ function renderSidebar() {
     serviceListEl.appendChild(btn);
 
     // Visual divider: manual dividerAfter OR automatic divider when group changes
-    const nextSvc = state.services[idx + 1];
+    const nextSvc = visibleServices[idx + 1];
     const groupChanged =
       nextSvc && (svc.group || "") !== (nextSvc.group || "") && (svc.group || nextSvc.group);
     if (svc.dividerAfter || groupChanged) {
@@ -525,6 +593,7 @@ async function openServiceSettingsModal(serviceId: string) {
   svcEditSleepEl.value = String(svc.autoSleepMinutes || 0);
   svcEditGroupEl.value = svc.group ?? "";
   svcEditDividerEl.checked = Boolean(svc.dividerAfter);
+  svcEditCssEl.value = svc.customCss ?? "";
   svcDarkModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.dm === editingDarkMode);
   });
@@ -631,6 +700,11 @@ function renderSettingsModal() {
   setSpellcheckEl.checked = state.settings.spellcheckEnabled !== false;
   setEcoModeEl.checked = Boolean(state.settings.ecoMode);
   setLazyStartupEl.checked = Boolean(state.settings.lazyStartup);
+  setGlobalHotkeyEl.checked = state.settings.globalHotkeyEnabled !== false;
+  setAutoSleepWsEl.checked = Boolean(state.settings.autoSleepHiddenWorkspace);
+  setSleepModeEl.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.sleep === (state.settings.sleepMode || "deep"));
+  });
   setNotifSoundEl.value = state.settings.notificationSound || "glass-drop";
   setDownloadDirEl.value = state.settings.downloadDir ?? "";
   setUiFontEl.value = state.settings.uiFont || "theme-default";
@@ -828,6 +902,18 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
         } else {
           await sleepService(svc.id);
         }
+      },
+    },
+    {
+      label:
+        state.settings.splitServiceId === svc.id
+          ? "Close Split-View"
+          : "Open side-by-side (Split-View)",
+      onClick: async () => {
+        await closeAllOverlays();
+        const nextId = state.settings.splitServiceId === svc.id ? null : svc.id;
+        state = await invoke<AppStateSnapshot>("set_split_service", { id: nextId });
+        renderSidebar();
       },
     },
     {
@@ -1183,154 +1269,63 @@ document.getElementById("btn-test-speaker")!.addEventListener("click", () => {
   );
 });
 
-// ===== Audio & Video Hardware Enumeration + Live Mic / Camera Tests =====
-let micTestStream: MediaStream | null = null;
-let micTestCtx: AudioContext | null = null;
-let micTestRaf = 0;
-let camTestStream: MediaStream | null = null;
-
-function stopMediaTests() {
-  if (micTestRaf) {
-    cancelAnimationFrame(micTestRaf);
-    micTestRaf = 0;
-  }
-  if (micTestStream) {
-    micTestStream.getTracks().forEach((t) => t.stop());
-    micTestStream = null;
-  }
-  if (micTestCtx) {
-    void micTestCtx.close().catch(() => {});
-    micTestCtx = null;
-  }
-  micMeterWrapEl.classList.add("hidden");
-  micMeterFillEl.style.width = "0%";
-  btnTestMicEl.textContent = "Test Mic";
-
-  if (camTestStream) {
-    camTestStream.getTracks().forEach((t) => t.stop());
-    camTestStream = null;
-  }
-  camPreviewVideoEl.srcObject = null;
-  camPreviewVideoEl.classList.add("hidden");
-  btnTestCamEl.textContent = "Test Camera";
-}
-
-async function populateMediaDevices(requestPermission = false) {
-  if (!navigator.mediaDevices?.enumerateDevices) return;
-  if (requestPermission) {
-    try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-      s.getTracks().forEach((t) => t.stop());
-    } catch {
-      // user may have no mic or denied permission
-    }
-  }
-
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const fillSelect = (
-      sel: HTMLSelectElement,
-      kind: MediaDeviceKind,
-      defaultLabel: string,
-      savedId: string | null | undefined
-    ) => {
-      sel.innerHTML = "";
-      const defOpt = document.createElement("option");
-      defOpt.value = "";
-      defOpt.textContent = defaultLabel;
-      sel.appendChild(defOpt);
-
-      let idx = 1;
-      for (const d of devices) {
-        if (d.kind !== kind || !d.deviceId || d.deviceId === "default" || d.deviceId === "communications") {
-          continue;
-        }
-        const opt = document.createElement("option");
-        opt.value = d.deviceId;
-        opt.textContent = d.label || `${defaultLabel.replace("System Default ", "")} ${idx++}`;
-        sel.appendChild(opt);
-      }
-      sel.value = savedId || "";
-    };
-
-    fillSelect(setMicDeviceEl, "audioinput", "System Default Microphone", state.settings.preferredMicId);
-    fillSelect(setCamDeviceEl, "videoinput", "System Default Camera", state.settings.preferredCamId);
-    fillSelect(setSpeakerDeviceEl, "audiooutput", "System Default Speaker", state.settings.preferredSpeakerId);
-  } catch {
-    // ignore enumeration error
-  }
-}
+// ===== Audio & Video Hardware Controller (modularized in src/media.ts) =====
+const { stopMediaTests, populateMediaDevices } = createMediaController(
+  {
+    setMicDeviceEl,
+    setCamDeviceEl,
+    setSpeakerDeviceEl,
+    micMeterWrapEl,
+    micMeterFillEl,
+    btnTestMicEl,
+    btnTestCamEl,
+    camPreviewVideoEl,
+  },
+  () => state.settings,
+  saveSettingsPatch
+);
 
 document.getElementById("btn-refresh-devices")!.addEventListener("click", () => {
   void populateMediaDevices(true);
 });
-setMicDeviceEl.addEventListener("change", () => {
-  void saveSettingsPatch({ preferredMicId: setMicDeviceEl.value || null });
+
+setSleepModeEl.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.sleep as "deep" | "fast" | undefined;
+    if (mode) void saveSettingsPatch({ sleepMode: mode });
+  });
 });
-setCamDeviceEl.addEventListener("change", () => {
-  void saveSettingsPatch({ preferredCamId: setCamDeviceEl.value || null });
+setGlobalHotkeyEl.addEventListener("change", () => {
+  void saveSettingsPatch({ globalHotkeyEnabled: setGlobalHotkeyEl.checked });
 });
-setSpeakerDeviceEl.addEventListener("change", () => {
-  void saveSettingsPatch({ preferredSpeakerId: setSpeakerDeviceEl.value || null });
+setAutoSleepWsEl.addEventListener("change", () => {
+  void saveSettingsPatch({ autoSleepHiddenWorkspace: setAutoSleepWsEl.checked });
+});
+titlebarSplitPill.addEventListener("click", async () => {
+  state = await invoke<AppStateSnapshot>("set_split_service", { id: null });
+  renderSidebar();
 });
 
-btnTestMicEl.addEventListener("click", async () => {
-  if (micTestStream) {
-    stopMediaTests();
-    return;
-  }
+async function refreshStorageStats() {
+  storageCacheSummaryEl.textContent = "Calculating profile & cache footprint…";
   try {
-    const micId = setMicDeviceEl.value;
-    micTestStream = await navigator.mediaDevices.getUserMedia({
-      audio: micId ? { deviceId: { exact: micId } } : true,
-    });
-    void populateMediaDevices(false);
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    micTestCtx = new AudioCtx();
-    const src = micTestCtx.createMediaStreamSource(micTestStream);
-    const analyser = micTestCtx.createAnalyser();
-    analyser.fftSize = 256;
-    src.connect(analyser);
-    const data = new Uint8Array(analyser.frequencyBinCount);
-
-    micMeterWrapEl.classList.remove("hidden");
-    btnTestMicEl.textContent = "Stop Mic";
-
-    const tick = () => {
-      if (!micTestStream) return;
-      analyser.getByteTimeDomainData(data);
-      let peak = 0;
-      for (let i = 0; i < data.length; i++) {
-        const amp = Math.abs(data[i] - 128) / 128;
-        if (amp > peak) peak = amp;
-      }
-      micMeterFillEl.style.width = `${Math.min(100, Math.round(peak * 220))}%`;
-      micTestRaf = requestAnimationFrame(tick);
-    };
-    tick();
-  } catch (err) {
-    alert(`Could not access microphone: ${String(err)}`);
-    stopMediaTests();
+    const stats = await invoke<StorageStats>("get_storage_stats");
+    storageCacheSummaryEl.textContent = `Total profile data: ${stats.totalMb.toFixed(1)} MiB · Clearable cache: ${stats.cacheMb.toFixed(1)} MiB (cookies & logins are never touched).`;
+  } catch {
+    storageCacheSummaryEl.textContent = "Could not inspect profile storage.";
   }
+}
+
+document.getElementById("btn-refresh-storage")!.addEventListener("click", () => {
+  void refreshStorageStats();
 });
-
-btnTestCamEl.addEventListener("click", async () => {
-  if (camTestStream) {
-    stopMediaTests();
-    return;
-  }
+document.getElementById("btn-clear-cache")!.addEventListener("click", async () => {
   try {
-    const camId = setCamDeviceEl.value;
-    camTestStream = await navigator.mediaDevices.getUserMedia({
-      video: camId ? { deviceId: { exact: camId } } : true,
-    });
-    void populateMediaDevices(false);
-    camPreviewVideoEl.srcObject = camTestStream;
-    camPreviewVideoEl.classList.remove("hidden");
-    btnTestCamEl.textContent = "Stop Camera";
+    const freed = await invoke<number>("clear_app_cache");
+    storageCacheSummaryEl.textContent = `Cleared ${freed.toFixed(1)} MiB of cache! All logins preserved.`;
+    setTimeout(() => void refreshStorageStats(), 1200);
   } catch (err) {
-    alert(`Could not access camera: ${String(err)}`);
-    stopMediaTests();
+    alert(`Failed to clear cache: ${String(err)}`);
   }
 });
 
@@ -1368,23 +1363,6 @@ document.getElementById("btn-add-rule")!.addEventListener("click", () => {
   rulePatternEl.value = "";
   ruleAppEl.value = "";
   void saveSettingsPatch({ linkRules: next });
-});
-
-// Drag Dynamic Island pill anywhere horizontally along the top edge
-islandGripEl.addEventListener("mousedown", (e) => {
-  e.preventDefault();
-  let pct = state.settings.islandOffsetPct ?? 50;
-  const onMove = (ev: MouseEvent) => {
-    pct = Math.max(0, Math.min(100, Math.round((ev.clientX / window.innerWidth) * 100)));
-    document.documentElement.style.setProperty("--island-offset", `${Math.max(0, Math.min(72, pct * 0.72))}%`);
-  };
-  const onUp = () => {
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", onUp);
-    void saveSettingsPatch({ islandOffsetPct: pct });
-  };
-  window.addEventListener("mousemove", onMove);
-  window.addEventListener("mouseup", onUp);
 });
 
 document.getElementById("btn-confirm-quit-yes")!.addEventListener("click", () => {
@@ -1447,6 +1425,7 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       autoSleepMinutes: Number(svcEditSleepEl.value) || 0,
       group: svcEditGroupEl.value.trim() || null,
       dividerAfter: svcEditDividerEl.checked,
+      customCss: svcEditCssEl.value,
     },
   });
   await closeAllOverlays();
@@ -1502,6 +1481,9 @@ document.querySelectorAll(".settings-tab").forEach((tab) => {
       void populateMediaDevices(false);
     } else {
       stopMediaTests();
+      if (name === "storage") {
+        void refreshStorageStats();
+      }
     }
     document.querySelectorAll(".settings-tab").forEach((t) => t.classList.toggle("active", t === tab));
     document.querySelectorAll(".settings-pane").forEach((p) => {
@@ -1954,6 +1936,13 @@ function handleShortcutAction(action: string) {
     void openAddModal();
   } else if (action === "settings") {
     void openSettingsModal();
+  } else if (action === "next-unread") {
+    void invoke<AppStateSnapshot | null>("jump_next_unread").then((snap) => {
+      if (snap) {
+        state = snap;
+        renderSidebar();
+      }
+    });
   } else if (action === "zoom:in") {
     void adjustActiveZoom(0.1);
   } else if (action === "zoom:out") {
@@ -1983,6 +1972,9 @@ window.addEventListener("keydown", (e) => {
     } else if (e.key.toLowerCase() === "n") {
       e.preventDefault();
       handleShortcutAction("add");
+    } else if (e.key.toLowerCase() === "u") {
+      e.preventDefault();
+      handleShortcutAction("next-unread");
     } else if (e.key === ",") {
       e.preventDefault();
       handleShortcutAction("settings");
@@ -1998,105 +1990,17 @@ function playSplashOnce() {
   setTimeout(() => splashScreenEl.classList.add("hidden"), 1180);
 }
 
-async function initIslandOverlayMode() {
-  document.documentElement.dataset.windowMode = "island";
-  const islandRoot = document.getElementById("island-root")!;
-  const islandList = document.getElementById("island-service-list")!;
-  const islandGrip = document.getElementById("island-win-grip")!;
-  const btnDnd = document.getElementById("island-btn-dnd")!;
-  islandRoot.classList.remove("hidden");
-
-  const renderIsland = () => {
-    applyChromeSettings();
-    btnDnd.classList.toggle("dnd-active", state.settings.globalMute || isPausedNow());
-    islandList.innerHTML = "";
-    state.services.forEach((svc, idx) => {
-      const btn = document.createElement("button");
-      const isSleeping = state.sleepingIds.includes(svc.id);
-      const isActive = svc.id === state.activeServiceId && !isSleeping;
-      btn.className = `service-item${isActive ? " active" : ""}${isSleeping ? " sleeping" : ""}`;
-      btn.style.setProperty("--svc-color", svc.iconColor);
-      btn.title = `${svc.name}${isSleeping ? " (Sleeping — click to wake)" : " (Middle-click to sleep)"}`;
-
-      const unread = state.unreadCounts[svc.id] || 0;
-      const badgeHtml =
-        unread > 0
-          ? `<span class="unread-badge${svc.muted ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
-          : "";
-      const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
-      btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${badgeHtml}${sleepHtml}`;
-
-      btn.addEventListener("click", () => {
-        void invoke("switch_service", { id: svc.id });
-      });
-      btn.addEventListener("auxclick", (ev) => {
-        if (ev.button === 1) {
-          ev.preventDefault();
-          void invoke("sleep_service", { id: svc.id });
-        }
-      });
-      islandList.appendChild(btn);
-
-      const next = state.services[idx + 1];
-      if (next && (svc.dividerAfter || (svc.group && next.group && svc.group !== next.group))) {
-        const sep = document.createElement("div");
-        sep.className = "island-sep";
-        islandList.appendChild(sep);
-      }
-    });
-  };
-
-  // Smooth horizontal drag of the transparent Dynamic Notch across the top of the webpage
-  islandGrip.addEventListener("mousedown", (e) => {
-    e.preventDefault();
-    const startScreenX = e.screenX;
-    const startPct = state.settings.islandOffsetPct ?? 50;
-    let currentPct = startPct;
-
-    const onMove = (ev: MouseEvent) => {
-      const dx = ev.screenX - startScreenX;
-      // Scale drag sensitivity gently across typical desktop window widths (~1000px travel)
-      currentPct = Math.max(0, Math.min(100, Math.round(startPct + (dx / 9.5))));
-      void invoke("set_island_offset", { offsetPct: currentPct, persist: false });
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      state.settings.islandOffsetPct = currentPct;
-      void invoke("set_island_offset", { offsetPct: currentPct, persist: true });
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  });
-
-  document.getElementById("island-btn-add")!.addEventListener("click", () => {
-    void invoke("island_action", { action: "add" });
-  });
-  document.getElementById("island-btn-reload")!.addEventListener("click", () => {
-    void invoke("reload_service", { id: null });
-  });
-  document.getElementById("island-btn-mode")!.addEventListener("click", () => {
-    void invoke("island_action", { action: "toggle-mode" });
-  });
-  btnDnd.addEventListener("click", () => {
-    void invoke("island_action", { action: "toggle-dnd" });
-  });
-  document.getElementById("island-btn-settings")!.addEventListener("click", () => {
-    void invoke("island_action", { action: "settings" });
-  });
-
-  state = await invoke<AppStateSnapshot>("get_state");
-  renderIsland();
-
-  await listen<AppStateSnapshot>("trelli://state-sync", (event) => {
-    state = event.payload;
-    renderIsland();
-  });
-}
-
 async function init() {
   if (new URLSearchParams(window.location.search).get("mode") === "island") {
-    await initIslandOverlayMode();
+    await initIslandOverlayMode(
+      () => state,
+      (s) => {
+        state = s;
+      },
+      applyChromeSettings,
+      isPausedNow,
+      glyphFor
+    );
     return;
   }
 
