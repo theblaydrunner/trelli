@@ -28,6 +28,8 @@ pub struct ServiceInstance {
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
+    pub audio_muted: bool,
+    #[serde(default)]
     pub mute_during_quiet_hours: bool,
     /// Optional idle auto-sleep timer in minutes (None or 0 = never sleep).
     #[serde(default)]
@@ -147,6 +149,18 @@ pub struct AppSettings {
     pub download_dir: Option<String>,
     #[serde(default)]
     pub link_rules: Vec<LinkRule>,
+    #[serde(default)]
+    pub eco_mode: bool,
+    #[serde(default)]
+    pub lazy_startup: bool,
+    #[serde(default = "default_notif_sound")]
+    pub notification_sound: String,
+    #[serde(default)]
+    pub preferred_mic_id: Option<String>,
+    #[serde(default)]
+    pub preferred_cam_id: Option<String>,
+    #[serde(default)]
+    pub preferred_speaker_id: Option<String>,
     #[serde(default = "default_true")]
     pub show_shortcut_hints: bool,
     #[serde(default = "default_true")]
@@ -213,6 +227,10 @@ fn default_quiet_end() -> String {
     "08:00".to_string()
 }
 
+fn default_notif_sound() -> String {
+    "glass-drop".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -258,6 +276,12 @@ impl Default for AppSettings {
             spellcheck_enabled: true,
             download_dir: None,
             link_rules: Vec::new(),
+            eco_mode: false,
+            lazy_startup: false,
+            notification_sound: default_notif_sound(),
+            preferred_mic_id: None,
+            preferred_cam_id: None,
+            preferred_speaker_id: None,
             show_shortcut_hints: true,
             confirm_before_remove: true,
         }
@@ -456,6 +480,7 @@ mod tests {
             zoom_factor: 1.0,
             dark_mode: "native-dark".into(),
             muted: false,
+            audio_muted: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
             isolated_profile: false,

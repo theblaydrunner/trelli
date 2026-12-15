@@ -14,6 +14,9 @@ pub struct RuntimePolicies {
     pub spellcheck_enabled: Arc<AtomicBool>,
     pub download_dir: Arc<RwLock<Option<String>>>,
     pub link_rules: Arc<RwLock<Vec<LinkRule>>>,
+    pub preferred_mic_id: Arc<RwLock<Option<String>>>,
+    pub preferred_cam_id: Arc<RwLock<Option<String>>>,
+    pub preferred_speaker_id: Arc<RwLock<Option<String>>>,
 }
 
 pub fn match_link_rule(url: &Url, rules: &[LinkRule]) -> Option<LinkRule> {
@@ -59,7 +62,16 @@ pub fn service_label(service_id: &str) -> String {
     format!("svc-{service_id}")
 }
 
-fn service_init_script(force_dark: bool, spellcheck: bool) -> String {
+fn service_init_script(
+    force_dark: bool,
+    spellcheck: bool,
+    mic_id: Option<&str>,
+    cam_id: Option<&str>,
+    speaker_id: Option<&str>,
+) -> String {
+    let mic_json = serde_json::to_string(&mic_id).unwrap_or_else(|_| "null".into());
+    let cam_json = serde_json::to_string(&cam_id).unwrap_or_else(|_| "null".into());
+    let spk_json = serde_json::to_string(&speaker_id).unwrap_or_else(|_| "null".into());
     format!(
         r#"(function() {{
   const STYLE_ID = 'trelli-force-dark-style';
@@ -91,6 +103,42 @@ fn service_init_script(force_dark: bool, spellcheck: bool) -> String {
       try {{ el.spellcheck = !!on; }} catch (_) {{}}
     }});
   }};
+  let prefMic = {mic_json};
+  let prefCam = {cam_json};
+  let prefSpk = {spk_json};
+  window.__trelliSetMediaPrefs = function(mic, cam, spk) {{
+    prefMic = mic || null;
+    prefCam = cam || null;
+    prefSpk = spk || null;
+    if (prefSpk) {{
+      document.querySelectorAll('audio, video').forEach(el => {{
+        if (typeof el.setSinkId === 'function') {{
+          el.setSinkId(prefSpk).catch(() => {{}});
+        }}
+      }});
+    }}
+  }};
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {{
+    const origGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = function(constraints) {{
+      if (constraints && typeof constraints === 'object') {{
+        const c = {{ ...constraints }};
+        if (c.audio === true && prefMic) c.audio = {{ deviceId: {{ ideal: prefMic }} }};
+        if (c.video === true && prefCam) c.video = {{ deviceId: {{ ideal: prefCam }} }};
+        return origGUM(c).catch(() => origGUM(constraints));
+      }}
+      return origGUM(constraints);
+    }};
+  }}
+  if (typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.play === 'function') {{
+    const origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {{
+      if (prefSpk && typeof this.setSinkId === 'function') {{
+        this.setSinkId(prefSpk).catch(() => {{}});
+      }}
+      return origPlay.apply(this, arguments);
+    }};
+  }}
   const applyInitial = () => {{
     if ({force_dark}) window.__trelliSetForceDark(true);
     window.__trelliSetSpellcheck({spellcheck});
@@ -252,15 +300,58 @@ fn apply_preferred_color_scheme(webview: &tauri::Webview, dark_mode: &str) {
 fn apply_preferred_color_scheme(_webview: &tauri::Webview, _dark_mode: &str) {}
 
 #[cfg(windows)]
+fn apply_memory_target(webview: &tauri::Webview, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = core19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn apply_memory_target(_webview: &tauri::Webview, _low: bool) {}
+
+#[cfg(windows)]
+fn apply_webview_audio_mute(webview: &tauri::Webview, muted: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows::core::Interface;
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                let _ = core8.SetIsMuted(muted);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn apply_webview_audio_mute(_webview: &tauri::Webview, _muted: bool) {}
+
+#[cfg(windows)]
 fn attach_native_hooks(
     webview: &tauri::Webview,
     app: AppHandle,
     service_id: String,
     policies: RuntimePolicies,
     dark_mode: String,
+    audio_muted: bool,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_13, ICoreWebView2_4, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        ICoreWebView2_13, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
         COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
         COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
@@ -269,7 +360,7 @@ fn attach_native_hooks(
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
-        DownloadStartingEventHandler, PermissionRequestedEventHandler,
+        DownloadStartingEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
         WebResourceRequestedEventHandler,
     };
     use windows::core::{w, HSTRING, Interface, PWSTR};
@@ -427,7 +518,7 @@ fn attach_native_hooks(
                 }));
             let _ = core.add_PermissionRequested(&perm_handler, &mut perm_token);
 
-            // 6. Custom Download Directory routing (ICoreWebView2_4::add_DownloadStarting)
+            // 6. Custom Download Directory routing (auto-creates directory if missing)
             if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
                 let dl_dir_lock = policies.download_dir.clone();
                 let mut dl_token = 0i64;
@@ -443,6 +534,7 @@ fn attach_native_hooks(
                             .filter(|s| !s.trim().is_empty());
                         if let Some(dir) = custom_dir {
                             let target_dir = Path::new(&dir);
+                            let _ = std::fs::create_dir_all(target_dir);
                             if target_dir.is_dir() {
                                 let mut orig_ptr = PWSTR::null();
                                 if args.ResultFilePath(&mut orig_ptr).is_ok() {
@@ -459,6 +551,33 @@ fn attach_native_hooks(
                     }));
                 let _ = core4.add_DownloadStarting(&dl_handler, &mut dl_token);
             }
+
+            // 7. Per-Tab Audio Mute (ICoreWebView2_8::SetIsMuted)
+            if audio_muted {
+                if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                    let _ = core8.SetIsMuted(true);
+                }
+            }
+
+            // 8. Live Address Bar URL sync (SourceChanged)
+            let mut src_token = 0i64;
+            let src_app = app.clone();
+            let src_svc_id = service_id;
+            let src_handler =
+                SourceChangedEventHandler::create(Box::new(move |sender, _args| {
+                    if let Some(wv_core) = sender {
+                        let mut ptr = PWSTR::null();
+                        if wv_core.Source(&mut ptr).is_ok() {
+                            let url = take_pwstr(ptr);
+                            let _ = src_app.emit(
+                                "trelli://service-url",
+                                serde_json::json!({ "id": src_svc_id, "url": url }),
+                            );
+                        }
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_SourceChanged(&src_handler, &mut src_token);
         }
     });
 }
@@ -470,6 +589,7 @@ fn attach_native_hooks(
     _service_id: String,
     _policies: RuntimePolicies,
     _dark_mode: String,
+    _audio_muted: bool,
 ) {
 }
 
@@ -512,9 +632,19 @@ pub fn ensure_service_webview(
     let popup_rules = policies.link_rules.clone();
     let popup_app = app.clone();
     let popup_label = label.clone();
+    let mic_pref = policies.preferred_mic_id.read().ok().and_then(|g| g.clone());
+    let cam_pref = policies.preferred_cam_id.read().ok().and_then(|g| g.clone());
+    let spk_pref = policies
+        .preferred_speaker_id
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
     let init_script = service_init_script(
         service.dark_mode == "force-dark",
         policies.spellcheck_enabled.load(Ordering::Relaxed),
+        mic_pref.as_deref(),
+        cam_pref.as_deref(),
+        spk_pref.as_deref(),
     );
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
@@ -593,8 +723,10 @@ pub fn ensure_service_webview(
         service.id.clone(),
         policies.clone(),
         service.dark_mode.clone(),
+        service.audio_muted,
     );
 
+    apply_memory_target(&webview, !visible);
     if visible {
         let _ = webview.show();
         let _ = webview.set_focus();
@@ -610,6 +742,38 @@ pub fn apply_spellcheck_all(app: &AppHandle, services: &[ServiceInstance], enabl
     for svc in services {
         if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
             let _ = wv.eval(&js);
+        }
+    }
+}
+
+pub fn apply_media_prefs_all(
+    app: &AppHandle,
+    services: &[ServiceInstance],
+    mic: Option<&str>,
+    cam: Option<&str>,
+    speaker: Option<&str>,
+) {
+    let m = serde_json::to_string(&mic).unwrap_or_else(|_| "null".into());
+    let c = serde_json::to_string(&cam).unwrap_or_else(|_| "null".into());
+    let s = serde_json::to_string(&speaker).unwrap_or_else(|_| "null".into());
+    let js = format!("window.__trelliSetMediaPrefs && window.__trelliSetMediaPrefs({m}, {c}, {s});");
+    for svc in services {
+        if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
+            let _ = wv.eval(&js);
+        }
+    }
+}
+
+pub fn apply_service_audio_mute(app: &AppHandle, service_id: &str, muted: bool) {
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        apply_webview_audio_mute(&wv, muted);
+    }
+}
+
+pub fn set_all_memory_target_low(app: &AppHandle, services: &[ServiceInstance], low: bool) {
+    for svc in services {
+        if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
+            apply_memory_target(&wv, low);
         }
     }
 }
@@ -652,10 +816,12 @@ pub fn sync_visibility(
                 let _ = wv.set_size(size);
             }
             if is_active {
+                apply_memory_target(&wv, false);
                 let _ = wv.show();
                 let _ = wv.set_focus();
             } else {
                 let _ = wv.hide();
+                apply_memory_target(&wv, true);
             }
         } else if is_active {
             let _ =

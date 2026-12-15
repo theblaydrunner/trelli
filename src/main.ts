@@ -9,6 +9,7 @@ import {
   renderBrandHqGlyph,
   renderServiceGlyph,
 } from "./services";
+import { playNotificationSound } from "./sounds";
 import type {
   AppSettings,
   AppStateSnapshot,
@@ -73,6 +74,12 @@ let state: AppStateSnapshot = {
     spellcheckEnabled: true,
     downloadDir: null,
     linkRules: [],
+    ecoMode: false,
+    lazyStartup: false,
+    notificationSound: "glass-drop",
+    preferredMicId: null,
+    preferredCamId: null,
+    preferredSpeakerId: null,
     showShortcutHints: true,
     confirmBeforeRemove: true,
   },
@@ -147,6 +154,17 @@ const setExpandedSidebarEl = document.getElementById("set-expanded-sidebar") as 
 const setAddressBarEl = document.getElementById("set-address-bar") as HTMLInputElement;
 const setSpellcheckEl = document.getElementById("set-spellcheck") as HTMLInputElement;
 const setDownloadDirEl = document.getElementById("set-download-dir") as HTMLInputElement;
+const setEcoModeEl = document.getElementById("set-eco-mode") as HTMLInputElement;
+const setLazyStartupEl = document.getElementById("set-lazy-startup") as HTMLInputElement;
+const setNotifSoundEl = document.getElementById("set-notif-sound") as HTMLSelectElement;
+const setSpeakerDeviceEl = document.getElementById("set-speaker-device") as HTMLSelectElement;
+const setMicDeviceEl = document.getElementById("set-mic-device") as HTMLSelectElement;
+const setCamDeviceEl = document.getElementById("set-cam-device") as HTMLSelectElement;
+const micMeterWrapEl = document.getElementById("mic-meter-wrap")!;
+const micMeterFillEl = document.getElementById("mic-meter-fill")!;
+const btnTestMicEl = document.getElementById("btn-test-mic")!;
+const btnTestCamEl = document.getElementById("btn-test-cam")!;
+const camPreviewVideoEl = document.getElementById("cam-preview-video") as HTMLVideoElement;
 const setUiFontEl = document.getElementById("set-ui-font") as HTMLSelectElement;
 const rulePatternEl = document.getElementById("rule-pattern") as HTMLInputElement;
 const ruleActionEl = document.getElementById("rule-action") as HTMLSelectElement;
@@ -228,6 +246,7 @@ function anyOverlayOpen(): boolean {
 }
 
 async function closeAllOverlays() {
+  stopMediaTests();
   modalAddEl.classList.add("hidden");
   modalServiceEl.classList.add("hidden");
   modalSettingsEl.classList.add("hidden");
@@ -328,8 +347,9 @@ function renderSidebar() {
         : "";
     const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
     const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${svc.emojiTag}</span>` : "";
+    const audioMuteHtml = svc.audioMuted ? `<span class="audio-mute-pill" title="Tab audio muted">🔇</span>` : "";
     const labelHtml = `<span class="service-pill-label">${svc.name}</span>`;
-    btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}`;
+    btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, svc.iconColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${audioMuteHtml}`;
 
     btn.addEventListener("click", () => {
       void switchService(svc.id);
@@ -609,6 +629,9 @@ function renderSettingsModal() {
   setExpandedSidebarEl.checked = Boolean(state.settings.expandedSidebar);
   setAddressBarEl.checked = Boolean(state.settings.showAddressBar);
   setSpellcheckEl.checked = state.settings.spellcheckEnabled !== false;
+  setEcoModeEl.checked = Boolean(state.settings.ecoMode);
+  setLazyStartupEl.checked = Boolean(state.settings.lazyStartup);
+  setNotifSoundEl.value = state.settings.notificationSound || "glass-drop";
   setDownloadDirEl.value = state.settings.downloadDir ?? "";
   setUiFontEl.value = state.settings.uiFont || "theme-default";
   renderLinkRulesList();
@@ -797,14 +820,22 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
           },
         ]),
     {
-      label: isSleeping ? "Wake service" : "Put to sleep (free RAM)",
+      label: isSleeping ? "Wake in background" : "Put to sleep (free RAM)",
       onClick: async () => {
         await closeAllOverlays();
         if (isSleeping) {
-          await switchService(svc.id);
+          await wakeServiceBackground(svc.id);
         } else {
           await sleepService(svc.id);
         }
+      },
+    },
+    {
+      label: svc.audioMuted ? "Unmute tab audio" : "Mute tab audio",
+      onClick: async () => {
+        await closeAllOverlays();
+        state = await invoke<AppStateSnapshot>("toggle_service_audio_mute", { id: svc.id });
+        renderSidebar();
       },
     },
     {
@@ -952,12 +983,21 @@ async function addCatalogService(svc: CatalogService) {
 }
 
 async function switchService(id: string) {
+  stopMediaTests();
   modalAddEl.classList.add("hidden");
   modalServiceEl.classList.add("hidden");
   modalSettingsEl.classList.add("hidden");
   modalQuickEl.classList.add("hidden");
+  modalRamEl.classList.add("hidden");
+  modalQuickStartEl.classList.add("hidden");
+  modalQuitEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   state = await invoke<AppStateSnapshot>("switch_service", { id });
+  renderSidebar();
+}
+
+async function wakeServiceBackground(id: string) {
+  state = await invoke<AppStateSnapshot>("wake_service", { id });
   renderSidebar();
 }
 
@@ -1041,11 +1081,11 @@ async function refreshRamStats() {
       `;
       row.querySelector("button")!.addEventListener("click", async () => {
         if (sleeping) {
-          await switchService(svc.id);
+          await wakeServiceBackground(svc.id);
         } else {
           await sleepService(svc.id);
         }
-        await refreshRamStats();
+        setTimeout(() => void refreshRamStats(), 400);
       });
       ramServiceListEl.appendChild(row);
     }
@@ -1122,6 +1162,178 @@ function renderLinkRulesList() {
 setSpellcheckEl.addEventListener("change", () => {
   void saveSettingsPatch({ spellcheckEnabled: setSpellcheckEl.checked });
 });
+setEcoModeEl.addEventListener("change", () => {
+  void saveSettingsPatch({ ecoMode: setEcoModeEl.checked });
+});
+setLazyStartupEl.addEventListener("change", () => {
+  void saveSettingsPatch({ lazyStartup: setLazyStartupEl.checked });
+});
+setNotifSoundEl.addEventListener("change", () => {
+  void saveSettingsPatch({ notificationSound: setNotifSoundEl.value });
+  void playNotificationSound(setNotifSoundEl.value, state.settings.preferredSpeakerId);
+});
+document.getElementById("btn-test-notif-sound")!.addEventListener("click", () => {
+  void playNotificationSound(setNotifSoundEl.value, state.settings.preferredSpeakerId);
+});
+document.getElementById("btn-test-speaker")!.addEventListener("click", () => {
+  const spk = setSpeakerDeviceEl.value || null;
+  void playNotificationSound(
+    setNotifSoundEl.value === "none" ? "glass-drop" : setNotifSoundEl.value,
+    spk
+  );
+});
+
+// ===== Audio & Video Hardware Enumeration + Live Mic / Camera Tests =====
+let micTestStream: MediaStream | null = null;
+let micTestCtx: AudioContext | null = null;
+let micTestRaf = 0;
+let camTestStream: MediaStream | null = null;
+
+function stopMediaTests() {
+  if (micTestRaf) {
+    cancelAnimationFrame(micTestRaf);
+    micTestRaf = 0;
+  }
+  if (micTestStream) {
+    micTestStream.getTracks().forEach((t) => t.stop());
+    micTestStream = null;
+  }
+  if (micTestCtx) {
+    void micTestCtx.close().catch(() => {});
+    micTestCtx = null;
+  }
+  micMeterWrapEl.classList.add("hidden");
+  micMeterFillEl.style.width = "0%";
+  btnTestMicEl.textContent = "Test Mic";
+
+  if (camTestStream) {
+    camTestStream.getTracks().forEach((t) => t.stop());
+    camTestStream = null;
+  }
+  camPreviewVideoEl.srcObject = null;
+  camPreviewVideoEl.classList.add("hidden");
+  btnTestCamEl.textContent = "Test Camera";
+}
+
+async function populateMediaDevices(requestPermission = false) {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  if (requestPermission) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((t) => t.stop());
+    } catch {
+      // user may have no mic or denied permission
+    }
+  }
+
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const fillSelect = (
+      sel: HTMLSelectElement,
+      kind: MediaDeviceKind,
+      defaultLabel: string,
+      savedId: string | null | undefined
+    ) => {
+      sel.innerHTML = "";
+      const defOpt = document.createElement("option");
+      defOpt.value = "";
+      defOpt.textContent = defaultLabel;
+      sel.appendChild(defOpt);
+
+      let idx = 1;
+      for (const d of devices) {
+        if (d.kind !== kind || !d.deviceId || d.deviceId === "default" || d.deviceId === "communications") {
+          continue;
+        }
+        const opt = document.createElement("option");
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `${defaultLabel.replace("System Default ", "")} ${idx++}`;
+        sel.appendChild(opt);
+      }
+      sel.value = savedId || "";
+    };
+
+    fillSelect(setMicDeviceEl, "audioinput", "System Default Microphone", state.settings.preferredMicId);
+    fillSelect(setCamDeviceEl, "videoinput", "System Default Camera", state.settings.preferredCamId);
+    fillSelect(setSpeakerDeviceEl, "audiooutput", "System Default Speaker", state.settings.preferredSpeakerId);
+  } catch {
+    // ignore enumeration error
+  }
+}
+
+document.getElementById("btn-refresh-devices")!.addEventListener("click", () => {
+  void populateMediaDevices(true);
+});
+setMicDeviceEl.addEventListener("change", () => {
+  void saveSettingsPatch({ preferredMicId: setMicDeviceEl.value || null });
+});
+setCamDeviceEl.addEventListener("change", () => {
+  void saveSettingsPatch({ preferredCamId: setCamDeviceEl.value || null });
+});
+setSpeakerDeviceEl.addEventListener("change", () => {
+  void saveSettingsPatch({ preferredSpeakerId: setSpeakerDeviceEl.value || null });
+});
+
+btnTestMicEl.addEventListener("click", async () => {
+  if (micTestStream) {
+    stopMediaTests();
+    return;
+  }
+  try {
+    const micId = setMicDeviceEl.value;
+    micTestStream = await navigator.mediaDevices.getUserMedia({
+      audio: micId ? { deviceId: { exact: micId } } : true,
+    });
+    void populateMediaDevices(false);
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    micTestCtx = new AudioCtx();
+    const src = micTestCtx.createMediaStreamSource(micTestStream);
+    const analyser = micTestCtx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    micMeterWrapEl.classList.remove("hidden");
+    btnTestMicEl.textContent = "Stop Mic";
+
+    const tick = () => {
+      if (!micTestStream) return;
+      analyser.getByteTimeDomainData(data);
+      let peak = 0;
+      for (let i = 0; i < data.length; i++) {
+        const amp = Math.abs(data[i] - 128) / 128;
+        if (amp > peak) peak = amp;
+      }
+      micMeterFillEl.style.width = `${Math.min(100, Math.round(peak * 220))}%`;
+      micTestRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch (err) {
+    alert(`Could not access microphone: ${String(err)}`);
+    stopMediaTests();
+  }
+});
+
+btnTestCamEl.addEventListener("click", async () => {
+  if (camTestStream) {
+    stopMediaTests();
+    return;
+  }
+  try {
+    const camId = setCamDeviceEl.value;
+    camTestStream = await navigator.mediaDevices.getUserMedia({
+      video: camId ? { deviceId: { exact: camId } } : true,
+    });
+    void populateMediaDevices(false);
+    camPreviewVideoEl.srcObject = camTestStream;
+    camPreviewVideoEl.classList.remove("hidden");
+    btnTestCamEl.textContent = "Stop Camera";
+  } catch (err) {
+    alert(`Could not access camera: ${String(err)}`);
+    stopMediaTests();
+  }
+});
+
 setUiFontEl.addEventListener("change", () => {
   void saveSettingsPatch({ uiFont: setUiFontEl.value as UiFont });
 });
@@ -1136,7 +1348,7 @@ document.getElementById("btn-browse-dl-dir")!.addEventListener("click", async ()
     alert(`Could not open folder picker: ${String(err)}`);
   }
 });
-document.getElementById("btn-save-dl-dir")!.addEventListener("click", () => {
+setDownloadDirEl.addEventListener("change", () => {
   const dir = setDownloadDirEl.value.trim();
   void saveSettingsPatch({ downloadDir: dir || null });
 });
@@ -1286,6 +1498,11 @@ svcDarkModeEl.querySelectorAll("button").forEach((btn) => {
 document.querySelectorAll(".settings-tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     const name = (tab as HTMLElement).dataset.tab;
+    if (name === "audio-video") {
+      void populateMediaDevices(false);
+    } else {
+      stopMediaTests();
+    }
     document.querySelectorAll(".settings-tab").forEach((t) => t.classList.toggle("active", t === tab));
     document.querySelectorAll(".settings-pane").forEach((p) => {
       p.classList.toggle("active", (p as HTMLElement).dataset.pane === name);
@@ -1932,6 +2149,18 @@ async function init() {
     renderSidebar();
     if (!modalSettingsEl.classList.contains("hidden")) {
       renderSettingsModal();
+    }
+  });
+
+  // Play notification sound when an unmuted service's unread count increases.
+  await listen<string>("trelli://play-sound", (event) => {
+    void playNotificationSound(event.payload, state.settings.preferredSpeakerId);
+  });
+
+  // Live Address Bar URL sync when navigating inside a service webview.
+  await listen<{ id: string; url: string }>("trelli://service-url", (event) => {
+    if (event.payload.id === state.activeServiceId) {
+      addrUrlEl.value = event.payload.url;
     }
   });
 

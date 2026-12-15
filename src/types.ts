@@ -11,6 +11,7 @@ export interface ServiceInstance {
   zoomFactor: number;
   darkMode: DarkModePolicy;
   muted: boolean;
+  audioMuted: boolean;
   muteDuringQuietHours: boolean;
   autoSleepMinutes?: number | null;
   isolatedProfile: boolean;
@@ -102,6 +103,12 @@ export interface AppSettings {
   spellcheckEnabled: boolean;
   downloadDir?: string | null;
   linkRules: LinkRule[];
+  ecoMode: boolean;
+  lazyStartup: boolean;
+  notificationSound: string;
+  preferredMicId?: string | null;
+  preferredCamId?: string | null;
+  preferredSpeakerId?: string | null;
   showShortcutHints: boolean;
   confirmBeforeRemove: boolean;
 }

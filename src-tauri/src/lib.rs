@@ -156,7 +156,7 @@ pub fn refresh_tray_and_badges(app: &AppHandle) {
 }
 
 pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
-    let (changed, should_flash) = {
+    let (changed, should_flash, sound_to_play) = {
         let state = app.state::<AppState>();
         let mut inner = state.inner.lock().expect("state lock poisoned");
         let prev = inner.unread_counts.get(service_id).copied().unwrap_or(0);
@@ -172,14 +172,22 @@ pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
                     .map(|s| s.muted || (inner.is_in_quiet_hours() && s.mute_during_quiet_hours))
                     .unwrap_or(false);
             let flash = increased && !svc_silenced && inner.config.settings.flash_taskbar_on_unread;
-            (true, flash)
+            let sound = if increased && !svc_silenced && inner.config.settings.notification_sound != "none" {
+                Some(inner.config.settings.notification_sound.clone())
+            } else {
+                None
+            };
+            (true, flash, sound)
         } else {
-            (false, false)
+            (false, false, None)
         }
     };
 
     if changed {
         refresh_tray_and_badges(app);
+        if let Some(sound_id) = sound_to_play {
+            let _ = app.emit("trelli://play-sound", sound_id);
+        }
         if should_flash {
             if let Some(win) = app.get_window("main") {
                 if !win.is_focused().unwrap_or(false) {
@@ -215,14 +223,25 @@ fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_window("main") {
         let is_visible = win.is_visible().unwrap_or(false);
         let is_minimized = win.is_minimized().unwrap_or(false);
+        let (services, active_id) = {
+            let state = app.state::<AppState>();
+            let inner = state.inner.lock().expect("state lock poisoned");
+            (inner.config.services.clone(), inner.config.active_service_id.clone())
+        };
         if is_visible && !is_minimized {
             let _ = win.hide();
+            webviews::set_all_memory_target_low(app, &services, true);
             sync_island_from_state(app);
             schedule_memory_trim();
         } else {
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();
+            if let Some(aid) = active_id {
+                if let Some(active_svc) = services.iter().find(|s| s.id == aid) {
+                    webviews::set_all_memory_target_low(app, std::slice::from_ref(active_svc), false);
+                }
+            }
             sync_island_from_state(app);
         }
     }
@@ -295,6 +314,7 @@ async fn add_service(
             zoom_factor: 1.0,
             dark_mode: inner.config.settings.default_dark_mode.clone(),
             muted: false,
+            audio_muted: false,
             mute_during_quiet_hours: false,
             auto_sleep_minutes: None,
             isolated_profile: has_duplicate,
@@ -419,6 +439,64 @@ async fn sleep_service(
         open_ext,
     );
     schedule_memory_trim();
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+/// Wakes a sleeping service quietly in the background without switching the active tab or closing modals.
+#[tauri::command]
+async fn wake_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppStateSnapshot, String> {
+    let (service, layout, policies, open_ext, snapshot) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        let svc = inner
+            .config
+            .services
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+            .ok_or_else(|| "Service not found".to_string())?;
+        inner.sleeping_ids.remove(&id);
+        inner.last_active.insert(id.clone(), Instant::now());
+        (
+            svc,
+            inner.layout(),
+            inner.policies.clone(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(&app),
+        )
+    };
+
+    // Spawn hidden in the background with Low Memory Target until the user switches to it
+    let _ = webviews::ensure_service_webview(&app, &service, &layout, &policies, open_ext, false);
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn toggle_service_audio_mute(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppStateSnapshot, String> {
+    let (new_muted, snapshot) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        let svc = inner
+            .config
+            .services
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| "Service not found".to_string())?;
+        svc.audio_muted = !svc.audio_muted;
+        let m = svc.audio_muted;
+        save_config(&app, &inner.config)?;
+        (m, inner.snapshot(&app))
+    };
+
+    webviews::apply_service_audio_mute(&app, &id, new_muted);
     refresh_tray_and_badges(&app);
     Ok(snapshot)
 }
@@ -654,7 +732,7 @@ async fn update_settings(
     settings.sidebar_width = settings.sidebar_width.clamp(40.0, 110.0);
     settings.icon_size = settings.icon_size.clamp(24.0, 64.0);
 
-    let (services, layout, custom_titlebar, always_on_top, launch_on_startup, start_minimized, spellcheck, snapshot) = {
+    let (services, layout, custom_titlebar, always_on_top, launch_on_startup, start_minimized, spellcheck, mic_pref, cam_pref, spk_pref, snapshot) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
         inner.policies.adblocker.set_enabled(settings.adblock_enabled);
         inner
@@ -671,10 +749,22 @@ async fn update_settings(
         if let Ok(mut lr) = inner.policies.link_rules.write() {
             *lr = settings.link_rules.clone();
         }
+        if let Ok(mut m) = inner.policies.preferred_mic_id.write() {
+            *m = settings.preferred_mic_id.clone();
+        }
+        if let Ok(mut c) = inner.policies.preferred_cam_id.write() {
+            *c = settings.preferred_cam_id.clone();
+        }
+        if let Ok(mut s) = inner.policies.preferred_speaker_id.write() {
+            *s = settings.preferred_speaker_id.clone();
+        }
         let launch = settings.launch_on_startup;
         let minimized = settings.start_minimized;
         let aot = settings.always_on_top;
         let sc = settings.spellcheck_enabled;
+        let mic = settings.preferred_mic_id.clone();
+        let cam = settings.preferred_cam_id.clone();
+        let spk = settings.preferred_speaker_id.clone();
         inner.config.settings = settings;
         save_config(&app, &inner.config)?;
         (
@@ -685,6 +775,9 @@ async fn update_settings(
             launch,
             minimized,
             sc,
+            mic,
+            cam,
+            spk,
             inner.snapshot(&app),
         )
     };
@@ -697,6 +790,13 @@ async fn update_settings(
     }
     webviews::resize_all(&app, &services, &layout);
     webviews::apply_spellcheck_all(&app, &services, spellcheck);
+    webviews::apply_media_prefs_all(
+        &app,
+        &services,
+        mic_pref.as_deref(),
+        cam_pref.as_deref(),
+        spk_pref.as_deref(),
+    );
     sync_island_from_state(&app);
     refresh_tray_and_badges(&app);
 
@@ -959,12 +1059,18 @@ pub fn run() {
             let always_on_top = config.settings.always_on_top;
             let start_minimized = config.settings.start_minimized
                 || std::env::args().any(|a| a == "--minimized");
+            let lazy_startup = config.settings.lazy_startup;
             let policies = RuntimePolicies {
                 adblocker: AdBlocker::new(config.settings.adblock_enabled),
                 allow_media_calls: Arc::new(AtomicBool::new(config.settings.allow_media_calls)),
                 spellcheck_enabled: Arc::new(AtomicBool::new(config.settings.spellcheck_enabled)),
                 download_dir: Arc::new(RwLock::new(config.settings.download_dir.clone())),
                 link_rules: Arc::new(RwLock::new(config.settings.link_rules.clone())),
+                preferred_mic_id: Arc::new(RwLock::new(config.settings.preferred_mic_id.clone())),
+                preferred_cam_id: Arc::new(RwLock::new(config.settings.preferred_cam_id.clone())),
+                preferred_speaker_id: Arc::new(RwLock::new(
+                    config.settings.preferred_speaker_id.clone(),
+                )),
             };
             let layout = LayoutMetrics {
                 sidebar_width: config.effective_sidebar_width(),
@@ -975,9 +1081,13 @@ pub fn run() {
             };
 
             let mut last_active = HashMap::new();
+            let mut initial_sleeping = HashSet::new();
             let now = Instant::now();
             for s in &services {
                 last_active.insert(s.id.clone(), now);
+                if lazy_startup && active_id.as_deref() != Some(s.id.as_str()) {
+                    initial_sleeping.insert(s.id.clone());
+                }
             }
 
             app.manage(AppState {
@@ -986,7 +1096,7 @@ pub fn run() {
                     overlay_open: false,
                     policies: policies.clone(),
                     unread_counts: HashMap::new(),
-                    sleeping_ids: HashSet::new(),
+                    sleeping_ids: initial_sleeping.clone(),
                     last_active,
                 }),
                 quitting: AtomicBool::new(false),
@@ -1112,6 +1222,11 @@ pub fn run() {
                             if let Some(w) = evt_handle.get_window("main") {
                                 let _ = w.hide();
                             }
+                            let svcs = {
+                                let inner = state.inner.lock().expect("state lock poisoned");
+                                inner.config.services.clone()
+                            };
+                            webviews::set_all_memory_target_low(&evt_handle, &svcs, true);
                             sync_island_from_state(&evt_handle);
                             schedule_memory_trim();
                         } else if confirm_quit {
@@ -1176,6 +1291,9 @@ pub fn run() {
             });
 
             for svc in &services {
+                if initial_sleeping.contains(&svc.id) {
+                    continue;
+                }
                 let is_active = active_id.as_deref() == Some(svc.id.as_str());
                 let _ = webviews::ensure_service_webview(
                     &handle, svc, &layout, &policies, open_ext, is_active,
@@ -1190,7 +1308,9 @@ pub fn run() {
             add_service,
             switch_service,
             sleep_service,
+            wake_service,
             sleep_all_inactive,
+            toggle_service_audio_mute,
             mark_service_read,
             update_service,
             set_service_zoom,

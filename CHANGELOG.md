@@ -2,6 +2,23 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.1.0] - 2026-12-15
+### Performance & RAM Engine
+- **Background Low-Memory Target (`ICoreWebView2_19::SetMemoryUsageTargetLevel`):** Inactive tabs (and all tabs when minimized to tray) automatically shift to WebView2's `LOW` memory target — trimming V8 heaps & image caches while keeping WebSockets, live chats, and notifications 100% alive — and instantly revert to `NORMAL` on click.
+- **Eco / Ultra-Low RAM Mode:** Optional toggle in *Settings → General* (`--disable-gpu --disable-gpu-compositing` on startup) that eliminates the ~250 MiB Chromium GPU process via software compositing.
+- **Lazy Startup (Wake on Click):** Optional startup mode that launches only your last-active service while keeping other services asleep (`0 MiB`) until clicked.
+
+### Added
+- **Audio & Video Settings Tab:** Dedicated tab with **Microphone**, **Camera**, and **Audio Output (Speaker / Headset)** device pickers, **Live Mic Volume Meter**, **Live Camera Preview**, **Speaker Test**, and automatic preferred-device routing across all service WebView2s.
+- **Custom Notification Sounds:** 5 crisp built-in synthesized chimes (*Glass Drop*, *Soft Ping*, *Double Chime*, *Subtle Pop*, *Retro Bell*, plus *None*) routed to your chosen speaker, with an inline **Test** button.
+- **Per-Tab Audio Mute (`ICoreWebView2_8::SetIsMuted`):** Right-click any service → **Mute / Unmute tab audio** (persisted with a `🔇` badge).
+- **Live Address Bar URL Sync:** Hooked WebView2 `SourceChanged` so the optional Address Bar updates live as you navigate inside any service.
+- **Auto-Create Download Directory:** Custom download folders are created automatically if they don't exist yet.
+
+### Fixed
+- **Background Wake Fix:** Clicking **Wake** in the Live Memory Monitor or context menu now wakes the service quietly in the background without force-switching tabs or leaving a blurred overlay over the sidebar.
+- **Settings Cleanup:** Removed the redundant `Save` button next to Custom Download Directory (auto-saves on Browse / Enter / blur).
+
 ## [1.0.1] - 2026-12-15
 ### Performance & RAM Optimization
 - **Unified Single WebView2 Engine:** Main shell and shared services now share one single WebView2 Browser + GPU + Network + Storage stack (`profiles/shared`) instead of spawning two separate Chromium environments — cutting ~180–220 MB RAM across both active and all-sleeping states with **100% session preservation**.

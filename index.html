@@ -317,6 +317,7 @@
           <nav class="settings-nav" aria-label="Settings sections">
             <button class="settings-tab active" data-tab="general">General</button>
             <button class="settings-tab" data-tab="appearance">Appearance</button>
+            <button class="settings-tab" data-tab="audio-video">Audio &amp; Video</button>
             <button class="settings-tab" data-tab="services">Services</button>
             <button class="settings-tab" data-tab="storage">Storage &amp; Backup</button>
             <button class="settings-tab" data-tab="shortcuts">Shortcuts</button>
@@ -385,6 +386,32 @@
                   </div>
                   <label class="switch">
                     <input id="set-confirm-quit" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-header">Performance &amp; RAM Engine</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Lazy Startup (Wake on Click)</div>
+                    <div class="setting-desc">Launch only your last-active service on startup — other services start sleeping (0 MiB) until clicked.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-lazy-startup" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Eco / Ultra-Low RAM Mode <span class="stat-pill">Restart</span></div>
+                    <div class="setting-desc">Disables the Chromium GPU process (~200–250 MiB lower RAM via software compositing). Takes effect on next launch.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-eco-mode" type="checkbox" />
                     <span class="slider"></span>
                   </label>
                 </div>
@@ -518,11 +545,10 @@
 
                 <div class="setting-block">
                   <div class="setting-title">Custom Download Directory</div>
-                  <div class="setting-desc">Route all downloaded files to a specific folder (leave empty for Windows Downloads).</div>
+                  <div class="setting-desc">Route all downloaded files to a specific folder (auto-created if missing; leave empty for Windows Downloads).</div>
                   <div class="form-row-dl">
                     <input id="set-download-dir" class="text-input" type="text" placeholder="Default Windows Downloads folder" />
                     <button type="button" id="btn-browse-dl-dir" class="primary-btn">Browse…</button>
-                    <button type="button" id="btn-save-dl-dir" class="ghost-btn">Save</button>
                     <button type="button" id="btn-clear-dl-dir" class="ghost-btn">Default</button>
                   </div>
                 </div>
@@ -870,6 +896,79 @@
                       <span class="slider"></span>
                     </label>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Audio & Video (Mic, Camera, Speaker & Notification Sounds) -->
+            <div class="settings-pane" data-pane="audio-video">
+              <h3>Audio &amp; Video</h3>
+
+              <div class="settings-group">
+                <div class="settings-group-header">Notification Sound</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Message alert chime</div>
+                    <div class="setting-desc">Plays when an unmuted service receives a new message (routed to your chosen speaker).</div>
+                  </div>
+                  <div class="dnd-controls">
+                    <select id="set-notif-sound" class="select-input">
+                      <option value="glass-drop">Glass Drop</option>
+                      <option value="soft-ping">Soft Ping</option>
+                      <option value="double-chime">Double Chime</option>
+                      <option value="subtle-pop">Subtle Pop</option>
+                      <option value="retro-bell">Retro Bell</option>
+                      <option value="none">None (Silent)</option>
+                    </select>
+                    <button type="button" id="btn-test-notif-sound" class="primary-btn">Test</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-header">Devices &amp; Live Hardware Test</div>
+
+                <div class="setting-block">
+                  <div class="slider-header">
+                    <div>
+                      <div class="setting-title">Audio Output (Speaker / Headset)</div>
+                      <div class="setting-desc">Where Trelli sends notification chimes and web-app call audio.</div>
+                    </div>
+                    <button type="button" id="btn-refresh-devices" class="ghost-btn">Refresh Devices</button>
+                  </div>
+                  <div class="media-picker-row">
+                    <select id="set-speaker-device" class="select-input" style="flex:1">
+                      <option value="">System Default Speaker</option>
+                    </select>
+                    <button type="button" id="btn-test-speaker" class="ghost-btn">Play Test Chime</button>
+                  </div>
+                </div>
+
+                <div class="setting-block">
+                  <div class="setting-title">Microphone Input</div>
+                  <div class="setting-desc">Default microphone for WhatsApp, Messenger, Discord &amp; Teams voice notes and calls.</div>
+                  <div class="media-picker-row">
+                    <select id="set-mic-device" class="select-input" style="flex:1">
+                      <option value="">System Default Microphone</option>
+                    </select>
+                    <button type="button" id="btn-test-mic" class="ghost-btn">Test Mic</button>
+                  </div>
+                  <div id="mic-meter-wrap" class="mic-meter-wrap hidden">
+                    <div id="mic-meter-fill" class="mic-meter-fill"></div>
+                  </div>
+                </div>
+
+                <div class="setting-block">
+                  <div class="setting-title">Camera Input</div>
+                  <div class="setting-desc">Default webcam for video calls across your services.</div>
+                  <div class="media-picker-row">
+                    <select id="set-cam-device" class="select-input" style="flex:1">
+                      <option value="">System Default Camera</option>
+                    </select>
+                    <button type="button" id="btn-test-cam" class="ghost-btn">Test Camera</button>
+                  </div>
+                  <video id="cam-preview-video" class="cam-preview-video hidden" autoplay playsinline muted></video>
                 </div>
               </div>
             </div>

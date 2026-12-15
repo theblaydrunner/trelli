@@ -2,6 +2,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+fn is_eco_mode_enabled() -> bool {
+    let Ok(local_app_data) = std::env::var("LOCALAPPDATA") else {
+        return false;
+    };
+    let cfg_path = std::path::PathBuf::from(local_app_data)
+        .join("app.trelli.desktop")
+        .join("config.json");
+    let Ok(raw) = std::fs::read_to_string(cfg_path) else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("settings")?.get("ecoMode")?.as_bool())
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
 fn configure_lean_webview2_env() {
     // 1. Unify the main shell WebView2 and shared service WebView2s into ONE Chromium
     //    environment (%LOCALAPPDATA%\app.trelli.desktop\profiles\shared).
@@ -20,11 +37,16 @@ fn configure_lean_webview2_env() {
     }
 
     // 2. Strip unused Edge/Chromium background services & UI bloat for lower idle RAM.
+    //    If Eco / Ultra-Low RAM Mode is enabled, also disable the Chromium GPU process
+    //    (~200-260 MB RAM savings via software compositing).
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").is_none() {
-        std::env::set_var(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGS",
+        let mut args = String::from(
             "--disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability --disable-gpu-shader-disk-cache --no-first-run --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider",
         );
+        if is_eco_mode_enabled() {
+            args.push_str(" --disable-gpu --disable-gpu-compositing");
+        }
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS", args);
     }
 }
 
