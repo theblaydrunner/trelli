@@ -179,26 +179,64 @@ fn base_domain(host: &str) -> String {
     }
 }
 
+fn host_matches(lower_host: &str, domain: &str) -> bool {
+    lower_host == domain || lower_host.ends_with(&format!(".{domain}"))
+}
+
+fn host_in_list(lower_host: &str, domains: &[&str]) -> bool {
+    domains.iter().any(|d| host_matches(lower_host, d))
+}
+
 fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
     let lower = host.to_ascii_lowercase();
-    if lower == service_base_domain || lower.ends_with(&format!(".{service_base_domain}")) {
+    if host_matches(&lower, service_base_domain) {
         return true;
     }
 
-    if (service_base_domain == "messenger.com"
-        && (lower.ends_with("facebook.com") || lower.ends_with("meta.com")))
-        || (service_base_domain == "whatsapp.com" && lower.ends_with("whatsapp.net"))
-        || (service_base_domain == "instagram.com"
-            && (lower.ends_with("facebook.com") || lower.ends_with("meta.com")))
-        || (service_base_domain == "facebook.com"
-            && (lower.ends_with("meta.com") || lower.ends_with("messenger.com")))
-        || (service_base_domain == "outlook.com"
-            && (lower.ends_with("live.com") || lower.ends_with("microsoft.com")))
-        || (service_base_domain == "microsoft.com"
-            && (lower.ends_with("live.com")
-                || lower.ends_with("microsoftonline.com")
-                || lower.ends_with("office.com")))
+    const MICROSOFT_SERVICES: &[&str] = &[
+        "live.com",
+        "outlook.com",
+        "microsoft.com",
+        "office.com",
+        "office365.com",
+        "cloud.microsoft",
+    ];
+    const MICROSOFT_COMPANIONS: &[&str] = &[
+        "live.com",
+        "outlook.com",
+        "microsoft.com",
+        "office.com",
+        "office365.com",
+        "cloud.microsoft",
+        "microsoftonline.com",
+        "microsoft365.com",
+        "msauth.net",
+        "msftauth.net",
+        "msftidentity.com",
+        "msidentity.com",
+        "skype.com",
+    ];
+
+    if MICROSOFT_SERVICES.contains(&service_base_domain)
+        && host_in_list(&lower, MICROSOFT_COMPANIONS)
     {
+        return true;
+    }
+
+    let companion_match = match service_base_domain {
+        "messenger.com" | "instagram.com" | "facebook.com" => {
+            host_in_list(&lower, &["facebook.com", "meta.com", "messenger.com", "instagram.com"])
+        }
+        "whatsapp.com" => host_matches(&lower, "whatsapp.net"),
+        "chatgpt.com" | "openai.com" => host_in_list(&lower, &["chatgpt.com", "openai.com"]),
+        "claude.ai" | "anthropic.com" => host_in_list(&lower, &["claude.ai", "anthropic.com"]),
+        "proton.me" | "protonmail.com" => {
+            host_in_list(&lower, &["proton.me", "protonmail.com", "proton.ch"])
+        }
+        "google.com" => host_in_list(&lower, &["accounts.youtube.com", "gstatic.com"]),
+        _ => false,
+    };
+    if companion_match {
         return true;
     }
 
@@ -207,10 +245,17 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
         "accounts.youtube.com",
         "myaccount.google.com",
         "login.microsoftonline.com",
+        "login.microsoft.com",
         "login.live.com",
         "account.live.com",
+        "msauth.net",
+        "msftauth.net",
+        "msftidentity.com",
         "appleid.apple.com",
         "idmsa.apple.com",
+        "auth.openai.com",
+        "auth0.openai.com",
+        "account.proton.me",
         "auth0.com",
         "okta.com",
         "duosecurity.com",
@@ -219,9 +264,7 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
         "challenges.cloudflare.com",
     ];
 
-    AUTH_SUFFIXES
-        .iter()
-        .any(|suffix| lower == *suffix || lower.ends_with(&format!(".{suffix}")))
+    host_in_list(&lower, AUTH_SUFFIXES)
 }
 
 fn should_keep_in_webview(url: &Url, service_base_domain: &str) -> bool {
@@ -798,7 +841,10 @@ pub fn ensure_service_webview(
                         let p = url.path().to_ascii_lowercase();
                         l.contains("accounts.google.com")
                             || l.contains("login.microsoftonline.com")
+                            || l.contains("login.microsoft.com")
+                            || l.contains("login.live.com")
                             || l.contains("appleid.apple.com")
+                            || l.contains("auth.openai.com")
                             || (popup_base == "messenger.com" && l.ends_with("facebook.com"))
                             || p.contains("call")
                             || p.contains("groupcall")
@@ -1153,8 +1199,31 @@ mod tests {
         let gmail_passkey_redirect = Url::parse("https://mail.google.com/mail/u/0/").unwrap();
         assert!(should_keep_in_webview(&gmail_passkey_redirect, "google.com"));
 
+        // Outlook (outlook.live.com -> base domain "live.com") redirects through
+        // Microsoft / Office / Cloud.Microsoft / Entra auth hosts before sign-in.
+        for ms_url in [
+            "https://www.microsoft.com/en-us/microsoft-365/outlook/email-and-calendar-software-microsoft-outlook",
+            "https://outlook.office.com/mail/",
+            "https://outlook.cloud.microsoft/mail/",
+            "https://login.microsoftonline.com/common/oauth2/authorize",
+            "https://login.live.com/login.srf",
+        ] {
+            let u = Url::parse(ms_url).unwrap();
+            assert!(
+                should_keep_in_webview(&u, "live.com"),
+                "expected Outlook to keep {ms_url} in-webview"
+            );
+        }
+
+        // ChatGPT / Claude / Proton companion auth flows
+        let openai_auth = Url::parse("https://auth.openai.com/log-in").unwrap();
+        assert!(should_keep_in_webview(&openai_auth, "chatgpt.com"));
+        let proton_auth = Url::parse("https://account.proton.me/login").unwrap();
+        assert!(should_keep_in_webview(&proton_auth, "protonmail.com"));
+
         let external = Url::parse("https://news.ycombinator.com/item?id=1").unwrap();
         assert!(!should_keep_in_webview(&external, "whatsapp.com"));
+        assert!(!should_keep_in_webview(&external, "live.com"));
     }
 
     #[test]

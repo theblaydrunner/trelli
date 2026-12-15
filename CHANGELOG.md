@@ -2,6 +2,11 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.2.5] - 2026-12-15
+### Fixed
+- **Outlook Login Redirect & Infinite Loading Splash:** `outlook.live.com/mail/` (base domain `live.com`) now keeps the full Microsoft authentication & redirect ecosystem (`microsoft.com`, `outlook.office.com`, `outlook.cloud.microsoft`, `office.com`, `office365.com`, `microsoftonline.com`, `msauth.net`, `msftauth.net`, `msftidentity.com`, `login.live.com`, `login.microsoft.com`) inside the Outlook webview instead of bouncing the sign-in redirect to the external browser and freezing on the Outlook envelope loading screen.
+- **Expanded Companion Auth Domains:** Added exact domain-boundary matching plus companion auth flows for **Microsoft / Teams / Outlook**, **ChatGPT / OpenAI** (`auth.openai.com`), **Claude / Anthropic**, and **Proton Mail** (`proton.me` ↔ `protonmail.com` ↔ `proton.ch`) while still opening unrelated external links in your default browser.
+
 ## [1.2.4] - 2026-12-15
 ### Added
 - **Seconds-Accurate Per-Service Auto-Sleep:** Set idle hibernation in seconds or minutes (*15s, 20s, 30s, 1m, 5m, 15m, 30m, 1h*, or any custom second count) per service — plus a **Global Default Auto-Sleep** in *Settings → General*. The countdown starts the exact moment you leave a tab, checked every 5s with 0% CPU.
