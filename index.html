@@ -123,6 +123,8 @@
         </aside>
 
         <main id="stage">
+          <!-- Draggable Split-View Resize Gutter (visible only when Split-View is active) -->
+          <div id="split-resizer" class="split-resizer hidden" title="Drag to resize Split-View (double-click to reset 50/50)"></div>
           <!-- Optional Toggleable Address Bar -->
           <div id="address-bar" class="address-bar hidden">
             <button id="addr-back" class="addr-btn" title="Back" aria-label="Back">←</button>
@@ -200,7 +202,7 @@
 
         <div class="modal-body">
           <section class="panel-group">
-            <div class="section-label">Identity</div>
+            <div class="section-label">Identity &amp; Appearance</div>
             <div class="field-row-split">
               <div class="field">
                 <label for="svc-edit-name">Display name</label>
@@ -301,6 +303,10 @@
                 <span class="slider"></span>
               </label>
             </div>
+          </section>
+
+          <section class="panel-group">
+            <div class="section-label">Memory &amp; Sleep</div>
             <div class="setting-row-compact">
               <div>
                 <div class="setting-title">Auto-sleep after leaving tab</div>
@@ -394,6 +400,28 @@
             <div id="svc-origin-grants-wrap" class="setting-block" style="margin-top:8px">
               <div class="setting-title" style="font-size:12px">Origin Grants &amp; Recent Requests</div>
               <div id="svc-origin-grants-list" class="settings-svc-list" style="margin-top:6px"></div>
+            </div>
+          </section>
+
+          <section class="panel-group">
+            <div class="section-label">Network &amp; Identity (Advanced)</div>
+            <div class="field">
+              <label for="svc-edit-ua-preset">Custom User-Agent <span class="muted">(override browser identity for stubborn web apps)</span></label>
+              <div class="field-row-split" style="gap:8px">
+                <select id="svc-edit-ua-preset" class="select-input" style="min-width:170px">
+                  <option value="">Default (WebView2)</option>
+                  <option value="chrome">Chrome (Windows)</option>
+                  <option value="edge">Edge (Windows)</option>
+                  <option value="firefox">Firefox (Windows)</option>
+                  <option value="safari">Safari (macOS)</option>
+                  <option value="custom">Custom…</option>
+                </select>
+                <input id="svc-edit-ua" class="text-input" type="text" maxlength="512" placeholder="Leave blank for default WebView2 User-Agent" />
+              </div>
+            </div>
+            <div class="field" style="margin-top:8px">
+              <label for="svc-edit-proxy">Per-Service Proxy Server <span class="muted">(isolated profile; http://, https://, socks5://)</span></label>
+              <input id="svc-edit-proxy" class="text-input" type="text" maxlength="256" placeholder="e.g. http://127.0.0.1:8080 or socks5://127.0.0.1:1080" />
             </div>
           </section>
 
@@ -505,17 +533,6 @@
 
                 <div class="setting-row adv-only">
                   <div>
-                    <div class="setting-title">Auto-sleep hidden workspace groups</div>
-                    <div class="setting-desc">When switching Workspace Profiles (e.g. Work → Personal), automatically sleep hidden groups (skips active calls).</div>
-                  </div>
-                  <label class="switch">
-                    <input id="set-auto-sleep-ws" type="checkbox" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-
-                <div class="setting-row adv-only">
-                  <div>
                     <div class="setting-title">Confirm dialog on quit</div>
                     <div class="setting-desc">Ask before fully exiting Trelli from the system tray or window close.</div>
                   </div>
@@ -543,28 +560,6 @@
 
                 <div class="setting-row">
                   <div>
-                    <div class="setting-title">Adaptive Memory-Saver (Windows Pressure)</div>
-                    <div class="setting-desc">When Windows RAM load hits ≥ 82% (stands down ≤ 72%), gently sleeps least-recently-used inactive tabs. Always skips active, split-view, call-playing, and "Keep active" services.</div>
-                  </div>
-                  <label class="switch">
-                    <input id="set-adaptive-mem" type="checkbox" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-
-                <div class="setting-row">
-                  <div>
-                    <div class="setting-title">Sleep mode strategy</div>
-                    <div class="setting-desc"><strong>Deep</strong> closes the WebView (reloads on wake; stops background notifications/sync); <strong>Fast</strong> suspends JS via WebView2 <code>TrySuspend</code> for instant resume.</div>
-                  </div>
-                  <div class="segmented" id="set-sleep-mode">
-                    <button type="button" data-sleep="deep">Deep (0 MiB)</button>
-                    <button type="button" data-sleep="fast">Fast (Instant)</button>
-                  </div>
-                </div>
-
-                <div class="setting-row">
-                  <div>
                     <div class="setting-title">Default auto-sleep for background tabs</div>
                     <div class="setting-desc">Automatically hibernate inactive services after leaving them (override any app in its Customize menu).</div>
                   </div>
@@ -579,7 +574,29 @@
                   </select>
                 </div>
 
-                <div class="setting-row">
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Adaptive Memory-Saver (Windows Pressure)</div>
+                    <div class="setting-desc">When Windows RAM load hits ≥ 82% (stands down ≤ 72%), gently sleeps least-recently-used inactive tabs. Always skips active, split-view, call-playing, and "Keep active" services.</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-adaptive-mem" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Sleep mode strategy</div>
+                    <div class="setting-desc"><strong>Deep</strong> closes the WebView (reloads on wake; stops background notifications/sync); <strong>Fast</strong> suspends JS via WebView2 <code>TrySuspend</code> for instant resume.</div>
+                  </div>
+                  <div class="segmented" id="set-sleep-mode">
+                    <button type="button" data-sleep="deep">Deep (0 MiB)</button>
+                    <button type="button" data-sleep="fast">Fast (Instant)</button>
+                  </div>
+                </div>
+
+                <div class="setting-row adv-only">
                   <div>
                     <div class="setting-title">Lazy Startup (Wake on Click)</div>
                     <div class="setting-desc">Launch only your last-active service on startup — other services start sleeping (0 MiB) until clicked.</div>
@@ -590,7 +607,18 @@
                   </label>
                 </div>
 
-                <div class="setting-row">
+                <div class="setting-row adv-only">
+                  <div>
+                    <div class="setting-title">Auto-sleep hidden workspace groups</div>
+                    <div class="setting-desc">When switching Workspace Profiles (e.g. Work → Personal), automatically sleep hidden groups (skips active calls &amp; "Keep active" apps).</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-auto-sleep-ws" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row adv-only">
                   <div>
                     <div class="setting-title">Eco / Ultra-Low RAM Mode <span class="stat-pill">Restart</span></div>
                     <div class="setting-desc">Disables the Chromium GPU process (~200–250 MiB lower RAM via software compositing). Takes effect on next launch.</div>
@@ -603,18 +631,7 @@
               </div>
 
               <div class="settings-group">
-                <div class="settings-group-header">Notifications &amp; Calls</div>
-
-                <div class="setting-row">
-                  <div>
-                    <div class="setting-title">Allow Microphone, Camera &amp; Call Notifications</div>
-                    <div class="setting-desc">Automatically allow mic/camera &amp; incoming call notifications for WhatsApp, Messenger, Discord &amp; Teams calls.</div>
-                  </div>
-                  <label class="switch">
-                    <input id="set-allow-media" type="checkbox" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
+                <div class="settings-group-header">Notifications</div>
 
                 <div class="setting-row">
                   <div>
@@ -675,15 +692,26 @@
                 <div class="setting-row">
                   <div>
                     <div class="setting-title">
-                      Built-in Ad &amp; Tracker Domain Blocker
+                      Native EasyList / ABP Ad &amp; Tracker Engine
                       <span id="adblock-counter" class="stat-pill">0 blocked</span>
                     </div>
-                    <div class="setting-desc">Blocks a curated static list of ~50 common ad &amp; tracker domains natively at the WebView2 network layer (zero extension RAM overhead; not a full EasyList/cosmetic filter engine).</div>
+                    <div class="setting-desc">Native Rust network-layer filter engine (140+ curated EasyList &amp; EasyPrivacy rules, <code>$third-party</code> matching &amp; <code>@@||</code> exceptions — zero extension RAM).</div>
                   </div>
                   <label class="switch">
                     <input id="set-adblock" type="checkbox" />
                     <span class="slider"></span>
                   </label>
+                </div>
+
+                <div class="setting-block adv-only">
+                  <div class="slider-header">
+                    <div>
+                      <div class="setting-title">Custom Ad-Blocker Rules (ABP Syntax)</div>
+                      <div class="setting-desc">One rule per line: <code>||ads.example.com^</code> to block, <code>@@||trusted.com^</code> to allow.</div>
+                    </div>
+                    <button type="button" id="btn-save-adblock-rules" class="ghost-btn">Apply Rules</button>
+                  </div>
+                  <textarea id="set-adblock-rules" class="text-input css-textarea" rows="3" placeholder="||tracker.example.com^&#10;@@||allowed.example.com^"></textarea>
                 </div>
 
                 <div class="setting-row">
@@ -1109,7 +1137,18 @@
               </div>
 
               <div class="settings-group">
-                <div class="settings-group-header">Devices &amp; Live Hardware Test</div>
+                <div class="settings-group-header">Call Permissions &amp; Devices</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-title">Allow Microphone, Camera &amp; Call Access</div>
+                    <div class="setting-desc">Global master toggle for voice notes and video calls (per-service &amp; per-origin overrides live in each app's Customize → Privacy panel).</div>
+                  </div>
+                  <label class="switch">
+                    <input id="set-allow-media" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
 
                 <div class="setting-block">
                   <div class="slider-header">
@@ -1162,7 +1201,7 @@
             </div>
 
             <div class="settings-pane" data-pane="storage">
-              <h3>Storage &amp; Privacy</h3>
+              <h3>Storage &amp; Backup</h3>
               <p class="pane-intro">100% local &amp; private. Zero accounts, zero telemetry. Every service profile lives locally on your PC.</p>
               <div class="storage-box">
                 <div class="section-label">Local Data Directory</div>
@@ -1220,7 +1259,8 @@
                 <div id="update-status" class="pane-intro">Check GitHub Releases for the latest version of Trelli.</div>
                 <div class="backup-actions">
                   <button id="btn-check-updates" class="primary-btn">Check for Updates</button>
-                  <button id="btn-open-releases" class="ghost-btn hidden">Download Latest Release</button>
+                  <button id="btn-install-update" class="primary-btn hidden">Install Update Now (1-Click)</button>
+                  <button id="btn-open-releases" class="ghost-btn hidden">Open Release Page</button>
                 </div>
               </div>
 
@@ -1259,10 +1299,14 @@
           <button class="close-btn" data-close="modal-ram" aria-label="Close">&times;</button>
         </div>
         <div class="modal-body">
-          <div class="ram-summary-grid">
+          <div class="ram-summary-grid ram-summary-grid-3">
             <div class="ram-stat-card">
               <div class="section-label">Total Private RAM</div>
               <div id="ram-total-val" class="ram-big">-- MB</div>
+            </div>
+            <div class="ram-stat-card">
+              <div class="section-label">Shared Engine</div>
+              <div id="ram-engine-val" class="ram-big">-- MB</div>
             </div>
             <div class="ram-stat-card">
               <div class="section-label">Rust Shell / Procs</div>

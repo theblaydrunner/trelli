@@ -3283,3 +3283,139 @@ kbd {
   box-shadow: none !important;
   filter: none !important;
 }
+
+/* v1.3: Draggable Split-View Resize Gutter */
+#stage {
+  position: relative;
+}
+
+.split-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--split-ratio, 50%) - 3px);
+  width: 6px;
+  z-index: 40;
+  cursor: col-resize;
+  background: var(--border-hairline);
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+
+.split-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--text-secondary);
+  opacity: 0.55;
+  transform: translate(-50%, -50%);
+  transition: opacity 140ms ease, background 140ms ease, height 140ms ease;
+}
+
+.split-resizer:hover,
+.split-resizer.dragging {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.split-resizer:hover::after,
+.split-resizer.dragging::after {
+  background: var(--accent-bright);
+  opacity: 1;
+  height: 52px;
+}
+
+/* v1.3: 3-Column RAM Summary & Per-Tab RAM Pills */
+.ram-summary-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ram-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border-hairline);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-secondary);
+}
+
+.ram-tab-pill.ram-ok {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #4ade80;
+}
+
+.ram-tab-pill.ram-warn {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.38);
+  color: #fbbf24;
+}
+
+.ram-tab-pill.ram-high {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #f87171;
+}
+
+:root[data-ui-mode="light"] .ram-tab-pill.ram-ok {
+  color: #15803d;
+}
+
+:root[data-ui-mode="light"] .ram-tab-pill.ram-warn {
+  color: #b45309;
+}
+
+:root[data-ui-mode="light"] .ram-tab-pill.ram-high {
+  color: #b91c1c;
+}
+
+/* v1.4: Popped-out window indicator badge on sidebar tile */
+.popout-badge {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 1.5px solid var(--bg-base);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Settings & Customize modal spacing & hierarchy polish */
+.settings-group {
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.settings-group .setting-row + .setting-row,
+.settings-group .setting-row + .setting-block,
+.settings-group .setting-block + .setting-row,
+.settings-group .setting-block + .setting-block {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 12px;
+}
+
+.panel-group {
+  margin-bottom: 14px;
+}
+
+.panel-group .setting-row-compact + .setting-row-compact {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 10px;
+}

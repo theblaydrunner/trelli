@@ -56,6 +56,8 @@ export interface ServiceInstance {
   group?: string | null;
   dividerAfter: boolean;
   customCss?: string | null;
+  customUserAgent?: string | null;
+  proxyServer?: string | null;
 }
 
 export type IconPack = "glass" | "oled-neon" | "vivid" | "mono" | "brand-hq";
@@ -78,14 +80,22 @@ export interface LinkRule {
   appPath?: string | null;
 }
 
+export interface ServiceRamInfo {
+  serviceId: string;
+  ramMb: number;
+  sharedRenderer: boolean;
+}
+
 export interface RamStats {
   rootPrivateMb: number;
   totalPrivateMb: number;
   totalWorkingSetMb: number;
+  engineSharedMb: number;
   systemRamGb: number;
   systemRamPct: number;
   processCount: number;
   level: "ok" | "warn" | "high";
+  serviceRam: ServiceRamInfo[];
 }
 
 export interface StorageStats {
@@ -161,6 +171,8 @@ export interface AppSettings {
   activeWorkspace?: string | null;
   autoSleepHiddenWorkspace: boolean;
   splitServiceId?: string | null;
+  splitRatio: number;
+  adblockCustomRules: string[];
   showShortcutHints: boolean;
   confirmBeforeRemove: boolean;
   workspacePresets: WorkspacePreset[];
@@ -181,8 +193,10 @@ export interface AppStateSnapshot {
   dataDir: string;
   version: string;
   blockedRequests: number;
+  adblockRuleCount: number;
   unreadCounts: Record<string, number>;
   sleepingIds: string[];
+  poppedOutIds: string[];
   inQuietHours: boolean;
 }
 

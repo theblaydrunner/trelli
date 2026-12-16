@@ -2,6 +2,19 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.4.0] - 2026-12-16
+### Added (v1.3 + v1.4 Combined Milestone)
+- **Live Per-Tab RAM Attribution (`stats.rs`, `webviews.rs`):** The Live Memory Monitor (`#modal-ram`) now shows a 3-card summary (**Total Private RAM**, **Shared Engine**, **Rust Shell**) plus per-service Private Working Set MiB badges via non-blocking WebView2 `ICoreWebView2Environment13::GetProcessExtendedInfos` matching Windows Task Manager byte-for-byte.
+- **Draggable Split-View Resize Gutter (`#split-resizer`):** Drag the 6px center handle between side-by-side apps smoothly (`20% – 80%`, persisted in `config.json`, double-click to reset `50/50`).
+- **Pop-Out / Multi-Window Support:** Right-click any service → **Pop out into separate window ↗** to move a service onto a second monitor using the exact same local WebView2 profile (closes the embedded child so zero duplicate renderer RAM is used). Closing the floating window or clicking **Dock** cleanly returns it to Trelli.
+- **Native Rust EasyList / ABP Ad & Tracker Engine (`adblock.rs`):** Upgraded to a fast O(1) EasyList/ABP network-layer filter engine with 140+ vetted EasyList & EasyPrivacy rules, `$third-party` matching, `@@||` exception rules, and a **Custom Ad-Blocker Rules** editor in Settings (zero browser extension RAM).
+- **Per-Service Custom User-Agent & Proxy Server:** Configure User-Agent presets (*Chrome*, *Edge*, *Firefox*, *Safari*, or custom) via `ICoreWebView2Settings2::SetUserAgent`, and per-service `http://` / `https://` / `socks4://` / `socks5://` proxy servers (automatically isolated to their own WebView2 profile so the proxy never affects other apps).
+- **1-Click In-App Update Installer:** *Settings → About → Check for Updates* now detects the official `Trelli_*_x64-setup.exe` release asset and offers a verified 1-click download & install button (strictly restricted to `https://github.com/theblaydrunner/trelli/releases/download/`).
+- **GitHub Actions CI/CD (`.github/workflows/ci.yml`, `release.yml`):** Automated Windows build, `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`, and tagged NSIS + portable ZIP releases.
+
+### Improved (Settings & Layout Audit)
+- **Cleaner Settings Hierarchy & Spacing:** Moved *Auto-sleep hidden workspace groups* into **Performance & RAM Engine**, moved *Allow Microphone, Camera & Call Access* into **Audio & Video**, separated **Memory & Sleep** into its own dedicated section inside each service's *Customize* modal, aligned **Storage & Backup** headers, tightened Simple Mode to hide overlapping advanced memory toggles, and added clean hairline dividers between grouped controls.
+
 ## [1.2.14] - 2026-12-15
 ### Fixed
 - **Replaced All Native `prompt()` / `confirm()` / `alert()` Dialogs With Glass Modal:** Fixed `+ Preset`, `Add folder…`, `Rename folder`, `Remove service`, and error dialogs rendering behind the active child WebView2 and locking the app. Every dialog now uses Trelli's native glass modal (`#modal-dialog`) with `setOverlayOpen(true)` so it is always centered, visible, and keyboard-accessible (`Enter` / `Esc`).

@@ -134,6 +134,13 @@ pub struct ServiceInstance {
     pub divider_after: bool,
     #[serde(default)]
     pub custom_css: Option<String>,
+    /// Optional custom User-Agent string applied to this service's WebView2 instance.
+    #[serde(default)]
+    pub custom_user_agent: Option<String>,
+    /// Optional per-service proxy server (e.g. `http://127.0.0.1:8080` or `socks5://127.0.0.1:1080`).
+    /// Automatically uses an isolated WebView2 profile so the proxy never affects other services.
+    #[serde(default)]
+    pub proxy_server: Option<String>,
 }
 
 fn default_zoom() -> f64 {
@@ -267,6 +274,12 @@ pub struct AppSettings {
     pub auto_sleep_hidden_workspace: bool,
     #[serde(default)]
     pub split_service_id: Option<String>,
+    /// Split-View primary pane width ratio (`0.2..=0.8`, default `0.5`).
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: f64,
+    /// Optional user-defined EasyList/ABP ad-blocker rules (`||domain^`, `@@||allow.com^`).
+    #[serde(default)]
+    pub adblock_custom_rules: Vec<String>,
     #[serde(default)]
     pub window_x: Option<i32>,
     #[serde(default)]
@@ -364,6 +377,10 @@ fn default_memory_saver_preset() -> String {
     "balanced".to_string()
 }
 
+fn default_split_ratio() -> f64 {
+    0.5
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -421,6 +438,8 @@ impl Default for AppSettings {
             active_workspace: None,
             auto_sleep_hidden_workspace: false,
             split_service_id: None,
+            split_ratio: default_split_ratio(),
+            adblock_custom_rules: Vec::new(),
             window_x: None,
             window_y: None,
             window_w: None,
@@ -708,6 +727,38 @@ pub fn validate_custom_css(css: &str) -> Result<(), String> {
     }
     Ok(())
 }
+pub fn validate_custom_user_agent(ua: &str) -> Result<String, String> {
+    let trimmed = ua.trim();
+    if trimmed.len() > 512 {
+        return Err("Custom User-Agent exceeds 512 characters".into());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("Custom User-Agent must not contain control characters".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_proxy_server(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() > 256 {
+        return Err("Proxy server exceeds 256 characters".into());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Proxy server must not contain spaces or control characters".into());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| {
+        "Proxy server must be a valid URL like http://127.0.0.1:8080 or socks5://127.0.0.1:1080"
+            .to_string()
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https" | "socks4" | "socks5") {
+        return Err("Proxy scheme must be http://, https://, socks4://, or socks5://".into());
+    }
+    if parsed.host_str().is_none() {
+        return Err("Proxy server must include a hostname or IP address".into());
+    }
+    Ok(trimmed.to_string())
+}
+
 fn is_valid_perm_state(s: &str) -> bool {
     matches!(s, "allow" | "ask" | "deny")
 }
@@ -764,6 +815,27 @@ pub fn validate_and_normalize_config(cfg: &mut AppConfig) -> Result<(), String> 
         if let Some(ref css) = svc.custom_css {
             validate_custom_css(css).map_err(|e| format!("Service '{}': {e}", svc.name))?;
         }
+        if let Some(ref ua) = svc.custom_user_agent {
+            if !ua.trim().is_empty() {
+                svc.custom_user_agent = Some(
+                    validate_custom_user_agent(ua)
+                        .map_err(|e| format!("Service '{}': {e}", svc.name))?,
+                );
+            } else {
+                svc.custom_user_agent = None;
+            }
+        }
+        if let Some(ref proxy) = svc.proxy_server {
+            if !proxy.trim().is_empty() {
+                svc.proxy_server = Some(
+                    validate_proxy_server(proxy)
+                        .map_err(|e| format!("Service '{}': {e}", svc.name))?,
+                );
+                svc.isolated_profile = true;
+            } else {
+                svc.proxy_server = None;
+            }
+        }
         if !svc.zoom_factor.is_finite() || !(0.5..=2.0).contains(&svc.zoom_factor) {
             return Err(format!(
                 "Service '{}' zoomFactor must be between 0.5 and 2.0",
@@ -818,6 +890,19 @@ pub fn validate_and_normalize_config(cfg: &mut AppConfig) -> Result<(), String> 
 
     // Validate settings enums & numeric ranges
     let s = &mut cfg.settings;
+    if !s.split_ratio.is_finite() {
+        s.split_ratio = 0.5;
+    } else {
+        s.split_ratio = s.split_ratio.clamp(0.2, 0.8);
+    }
+    if s.adblock_custom_rules.len() > 200 {
+        return Err("Backup exceeds maximum of 200 custom ad-blocker rules".into());
+    }
+    for rule in &s.adblock_custom_rules {
+        if rule.len() > 256 {
+            return Err("Custom ad-blocker rule exceeds 256 characters".into());
+        }
+    }
     if !s.sidebar_width.is_finite() || !(36.0..=260.0).contains(&s.sidebar_width) {
         return Err("sidebarWidth out of valid range (36..260)".into());
     }
@@ -1197,6 +1282,8 @@ mod tests {
             group: None,
             divider_after: false,
             custom_css: None,
+            custom_user_agent: None,
+            proxy_server: None,
         };
         assert_eq!(resolved_profile_folder(&svc), "shared");
         svc.isolated_profile = true;
@@ -1237,6 +1324,8 @@ mod tests {
             group: None,
             divider_after: true,
             custom_css: None,
+            custom_user_agent: None,
+            proxy_server: None,
         });
         cfg.reconcile_rail_items();
         assert_eq!(cfg.rail_items.len(), 2); // Service s1 + migrated Separator
@@ -1377,5 +1466,15 @@ mod tests {
         let parsed = validate_and_normalize_backup_json(valid).expect("valid backup should pass");
         assert_eq!(parsed.settings.link_rules[0].pattern, "zoom.us");
         assert_eq!(parsed.settings.workspace_presets.len(), 1);
+    }
+
+    #[test]
+    fn validates_custom_user_agent_and_proxy_server() {
+        assert!(validate_custom_user_agent("Mozilla/5.0 Chrome/131.0").is_ok());
+        assert!(validate_custom_user_agent("Bad\nHeader").is_err());
+        assert!(validate_proxy_server("http://127.0.0.1:8080").is_ok());
+        assert!(validate_proxy_server("socks5://127.0.0.1:1080").is_ok());
+        assert!(validate_proxy_server("javascript:alert(1)").is_err());
+        assert!(validate_proxy_server("http://127.0.0.1:8080 --evil-flag").is_err());
     }
 }

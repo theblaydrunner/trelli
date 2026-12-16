@@ -15,7 +15,7 @@
       <img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" alt="MIT License" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0ea5e9?style=flat-square" alt="Windows 10/11" />
-    <img src="https://img.shields.io/badge/Installer-1.29%20MiB-a78bfa?style=flat-square" alt="1.29 MiB Installer" />
+    <img src="https://img.shields.io/badge/Installer-~1.4%20MiB-a78bfa?style=flat-square" alt="1.4 MiB Installer" />
     <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2%20%2B%20WebView2-f97316?style=flat-square" alt="Rust + Tauri v2 + WebView2" />
   </p>
 
@@ -48,12 +48,12 @@
 
 Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chromium + Node.js and routinely consume **1.5 – 2.5 GB+ RAM** and **100+ MB** of installer bloat — or lock workspaces behind monthly subscriptions. **Trelli** uses native Windows **WebView2** with a pure-Rust multi-tier memory governor:
 
-| Metric (4 Live Apps: WhatsApp, Messenger, Google Messages, Gmail) | Trelli `v1.2.0` | Electron Hubs *(Rambox / Ferdium)* |
+| Metric (4 Live Apps: WhatsApp, Messenger, Google Messages, Gmail) | Trelli `v1.4.0` | Electron Hubs *(Rambox / Ferdium)* |
 | :--- | :--- | :--- |
-| **Installer Size** | **`1.29 MiB`** (NSIS) / **`3.31 MiB`** (Portable) | `85 – 190 MiB` |
-| **Rust Shell Footprint** | **`6.4 MiB`** Private RAM | `180 – 350 MiB` (Node + Electron) |
-| **4 Active Services RAM** | **`686 MiB`** Private (`12` procs) | `1,500 – 2,600 MiB` (`35+` procs) |
-| **Background Tab RAM** | **`15 – 20 MiB`** (`SetMemoryUsageTargetLevel(LOW)`) | `150 – 400 MiB` per tab |
+| **Installer Size** | **`~1.4 MiB`** (NSIS) / **`~3.5 MiB`** (Portable) | `85 – 190 MiB` |
+| **Rust Shell Footprint** | **`~6 – 10 MiB`** Private Working Set | `180 – 350 MiB` (Node + Electron) |
+| **4 Active Services RAM** | **`~680 – 750 MiB`** Private WS *(measured example)* | `1,500 – 2,600 MiB` (`35+` procs) |
+| **Background Tab RAM** | **`~15 – 80 MiB`** (`LOW` target) / **`0 MiB`** (Deep Sleep) | `150 – 400 MiB` per tab |
 | **Accounts, Telemetry & Paywalls** | **None — 100% Local & MIT Open Source** | Accounts / Pro tiers / Telemetry |
 
 ---
@@ -66,14 +66,17 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 - **Fast Sleep (`TrySuspend`) vs. Deep Sleep (`0 MiB`):** Middle-click any icon to hibernate immediately — pick instant zero-reload *Fast Sleep* or `0 MiB` *Deep Sleep*, plus per-service idle auto-sleep timers.
 - **Audio Call Guardrail (`IsDocumentPlayingAudio`):** Never auto-sleeps or interrupts a tab during an active voice/video call or voice note.
 - **Eco / Ultra-Low RAM Mode & Lazy Startup:** Optional `--disable-gpu` Eco Mode (~250 MiB lower RAM) and *Wake on Click* startup mode.
-- **Live RAM Stats Pill:** Click the top-right `● MB` pill to monitor real-time process-tree RAM and Sleep/Wake apps in the background.
+- **Live Per-Tab RAM Monitor (Task Manager Parity):** Click the top-right `● MB` pill to inspect exact Windows `PrivateWorkingSetSize` RAM — broken down into **Total Private RAM**, **Shared Engine**, **Rust Shell**, and **per-service MiB** via WebView2's `GetProcessExtendedInfos` — plus 1-click Sleep, Wake, or Dock.
 
 ### 🧩 Multitasking & Productivity
 - **31-Service Catalog + Custom URLs:** WhatsApp, Telegram, Instagram DMs, Messenger, TikTok DMs, WeChat, Discord, X DMs, Google Messages, Gmail, Outlook, Slack, Teams, Google Chat, LinkedIn, Proton Mail, iCloud Mail, ChatGPT, Claude, Gemini, Perplexity, Copilot, DeepSeek, Grok, WhatsApp Business, Meta Business Suite, Shopee, TikTok Shop, Lazada, Temu, Carousell, and any custom web app.
-- **Split-View (2 Apps Side-by-Side):** Right-click any service → **Open side-by-side (Split-View)** to pin a second app `50/50` beside your active service.
-- **Workspace Profiles (`All` / `Personal` / `Work`):** Automatic pill switcher for your groups with optional **Auto-sleep hidden workspace groups** when switching off work.
+- **Draggable Split-View (2 Apps Side-by-Side):** Right-click any service → **Open side-by-side (Split-View)** and drag the center divider smoothly (`20% – 80%`, double-click to reset `50/50`).
+- **Pop-Out / Multi-Window Support:** Right-click any service → **Pop out into separate window ↗** to detach WhatsApp, Teams, or ChatGPT onto a second monitor while sharing the exact same local login (closes the embedded child so zero duplicate renderer RAM is used; closing the window docks it right back).
+- **Named Workspace Presets & Profiles (`All` / `Personal` / `Work`):** Save and switch named presets capturing your group filter, active tab, split view, and DND state, with optional **Auto-sleep hidden workspace groups**.
 - **Global Summon Hotkey (`Ctrl + Alt + T`) & `Ctrl + K` Quick Switcher:** Summon or hide Trelli from anywhere in Windows, jump to any service with `Ctrl + 1..9`, or jump straight to the next unread app with **`Ctrl + U`**.
-- **Built-in Native Ad & Tracker Domain Blocker:** Blocks a curated static list of ~50 common ad & tracker domains natively at the WebView2 network layer (`WebResourceRequested`, zero browser extension RAM; not a full EasyList/cosmetic filter engine).
+- **Native Rust EasyList / ABP Ad & Tracker Engine:** 140+ curated EasyList & EasyPrivacy rules with O(1) domain lookup, `$third-party` matching, `@@||` exceptions, and custom user ABP rules — natively at the WebView2 network layer with zero browser extension RAM.
+- **Per-Service Privacy, Custom User-Agent & Proxy:** Fine-grained Microphone, Camera, Clipboard, and Notification permissions per service & origin (with live stream revocation), plus per-service **Custom User-Agent** presets and isolated **HTTP / SOCKS5 Proxy** support.
+- **1-Click In-App Updater & Automated CI/CD:** Check GitHub Releases in *Settings → About* and install verified updates in 1 click while keeping 100% of your local logins intact.
 
 ### 🎨 Moddable UI, Themes & Layouts
 - **5 Layouts:** *Left Rail*, *Right Rail*, *Top Bar*, *Bottom Dock*, and **True Transparent Floating Dynamic Notch** (drags freely over full-bleed webpages, `0 MiB` when unused).

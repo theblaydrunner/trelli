@@ -30,6 +30,7 @@ struct AppStateInner {
     policies: RuntimePolicies,
     unread_counts: HashMap<String, u32>,
     sleeping_ids: HashSet<String>,
+    popped_out_ids: HashSet<String>,
     last_active: HashMap<String, Instant>,
 }
 
@@ -49,8 +50,10 @@ struct AppStateSnapshot {
     data_dir: String,
     version: String,
     blocked_requests: u64,
+    adblock_rule_count: usize,
     unread_counts: HashMap<String, u32>,
     sleeping_ids: Vec<String>,
+    popped_out_ids: Vec<String>,
     in_quiet_hours: bool,
 }
 
@@ -62,6 +65,7 @@ impl AppStateInner {
             titlebar_height: self.config.titlebar_height(),
             address_bar_height: self.config.address_bar_height(),
             layout_mode: self.config.settings.layout_mode.clone(),
+            split_ratio: self.config.settings.split_ratio,
         }
     }
 
@@ -115,8 +119,10 @@ impl AppStateInner {
             data_dir,
             version: env!("CARGO_PKG_VERSION").to_string(),
             blocked_requests: self.policies.adblocker.blocked_count(),
+            adblock_rule_count: self.policies.adblocker.rule_count(),
             unread_counts: self.unread_counts.clone(),
             sleeping_ids: self.sleeping_ids.iter().cloned().collect(),
+            popped_out_ids: self.popped_out_ids.iter().cloned().collect(),
             in_quiet_hours: self.is_in_quiet_hours(),
         }
     }
@@ -443,6 +449,8 @@ struct UpdateServicePayload {
     group: Option<String>,
     divider_after: Option<bool>,
     custom_css: Option<String>,
+    custom_user_agent: Option<String>,
+    proxy_server: Option<String>,
 }
 
 #[tauri::command]
@@ -500,6 +508,8 @@ async fn add_service(
             group: None,
             divider_after: false,
             custom_css: None,
+            custom_user_agent: None,
+            proxy_server: None,
         };
         inner.last_active.insert(service.id.clone(), Instant::now());
         if let Ok(mut map) = inner.policies.desktop_notifications.write() {
@@ -794,8 +804,11 @@ async fn update_service(
         dark_mode_to_apply,
         isolated_profile,
         custom_css_to_apply,
+        ua_to_apply,
+        proxy_changed,
         perms_to_apply,
         allow_notif,
+        recreate_ctx,
         snapshot,
     ) = {
         let mut inner = state.inner.lock().expect("state lock poisoned");
@@ -857,10 +870,33 @@ async fn update_service(
                 svc.custom_css = Some(css);
             }
         }
+        if let Some(ua) = payload.custom_user_agent {
+            if ua.trim().is_empty() {
+                svc.custom_user_agent = None;
+            } else {
+                svc.custom_user_agent = Some(config::validate_custom_user_agent(&ua)?);
+            }
+        }
+        let mut proxy_changed = false;
+        if let Some(proxy) = payload.proxy_server {
+            let new_proxy = if proxy.trim().is_empty() {
+                None
+            } else {
+                Some(config::validate_proxy_server(&proxy)?)
+            };
+            if svc.proxy_server != new_proxy {
+                proxy_changed = true;
+                svc.proxy_server = new_proxy;
+                if svc.proxy_server.is_some() {
+                    svc.isolated_profile = true;
+                }
+            }
+        }
         let z = svc.zoom_factor;
         let dm = svc.dark_mode.clone();
         let iso = svc.isolated_profile;
         let css = svc.custom_css.clone();
+        let ua = svc.custom_user_agent.clone();
         let perms_clone = svc.permissions.clone();
         let allow_n = svc.desktop_notifications && !svc.muted && !globally_silenced;
         if let Ok(mut map) = inner.policies.desktop_notifications.write() {
@@ -870,14 +906,68 @@ async fn update_service(
             pmap.insert(payload.id.clone(), perms_clone.clone());
         }
         save_config(&app, &inner.config)?;
-        (z, dm, iso, css, perms_clone, allow_n, inner.snapshot(&app))
+        let recreate_ctx = if proxy_changed {
+            Some((
+                inner.config.services.clone(),
+                inner.config.active_service_id.clone(),
+                inner.config.settings.split_service_id.clone(),
+                inner.sleeping_ids.clone(),
+                inner.overlay_open,
+                inner.layout(),
+                inner.policies.clone(),
+                inner.config.settings.open_external_in_browser,
+            ))
+        } else {
+            None
+        };
+        (
+            z,
+            dm,
+            iso,
+            css,
+            ua,
+            proxy_changed,
+            perms_clone,
+            allow_n,
+            recreate_ctx,
+            inner.snapshot(&app),
+        )
     };
 
-    let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
-    webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply, isolated_profile);
-    webviews::apply_service_custom_css(&app, &payload.id, custom_css_to_apply.as_deref());
-    webviews::apply_service_media_permissions(&app, &payload.id, &perms_to_apply);
-    webviews::apply_service_desktop_notifications(&app, &payload.id, allow_notif);
+    if proxy_changed {
+        webviews::close_service_webview(&app, &payload.id);
+        webviews::close_popout_service_window(&app, &payload.id);
+        if let Some((
+            services,
+            active_id,
+            split_id,
+            sleeping,
+            overlay_open,
+            layout,
+            policies,
+            open_ext,
+        )) = recreate_ctx
+        {
+            webviews::sync_visibility(
+                &app,
+                &services,
+                active_id.as_deref(),
+                split_id.as_deref(),
+                &sleeping,
+                overlay_open,
+                &layout,
+                &policies,
+                open_ext,
+            );
+        }
+    } else {
+        let _ = webviews::set_service_zoom_webview(&app, &payload.id, zoom_to_apply);
+        webviews::apply_service_dark_mode(&app, &payload.id, &dark_mode_to_apply, isolated_profile);
+        webviews::apply_service_custom_css(&app, &payload.id, custom_css_to_apply.as_deref());
+        webviews::apply_service_user_agent(&app, &payload.id, ua_to_apply.as_deref());
+        webviews::apply_service_media_permissions(&app, &payload.id, &perms_to_apply);
+        webviews::apply_service_desktop_notifications(&app, &payload.id, allow_notif);
+    }
     refresh_tray_and_badges(&app);
     Ok(snapshot)
 }
@@ -959,6 +1049,7 @@ async fn remove_service(
     id: String,
 ) -> Result<AppStateSnapshot, String> {
     webviews::close_service_webview(&app, &id);
+    webviews::close_popout_service_window(&app, &id);
 
     let (
         was_isolated,
@@ -984,6 +1075,7 @@ async fn remove_service(
         inner.config.reconcile_rail_items();
         inner.unread_counts.remove(&id);
         inner.sleeping_ids.remove(&id);
+        inner.popped_out_ids.remove(&id);
         inner.last_active.remove(&id);
         if let Ok(mut map) = inner.policies.desktop_notifications.write() {
             map.remove(&id);
@@ -1325,6 +1417,10 @@ async fn import_config_json(
             .set_enabled(imported.settings.adblock_enabled);
         inner
             .policies
+            .adblocker
+            .set_custom_rules(&imported.settings.adblock_custom_rules);
+        inner
+            .policies
             .allow_media_calls
             .store(imported.settings.allow_media_calls, Ordering::Relaxed);
         inner
@@ -1367,6 +1463,7 @@ async fn import_config_json(
 
         inner.config = imported;
         inner.unread_counts.retain(|id, _| new_ids.contains(id));
+        inner.popped_out_ids.retain(|id| new_ids.contains(id));
         inner.sleeping_ids.clear();
         inner.last_active.clear();
         let now = Instant::now();
@@ -1456,8 +1553,293 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_ram_stats() -> stats::RamStats {
-    stats::collect_ram_stats()
+fn get_ram_stats(app: AppHandle, state: State<'_, AppState>) -> stats::RamStats {
+    let (services, active_svc_hosts, renderer_hosts_arc) = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        let svcs = inner.config.services.clone();
+        let hosts: Vec<(String, String)> = svcs
+            .iter()
+            .filter(|s| !inner.sleeping_ids.contains(&s.id))
+            .filter_map(|s| {
+                url::Url::parse(&s.url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(|h| (s.id.clone(), h.to_string())))
+            })
+            .collect();
+        (svcs, hosts, inner.policies.renderer_hosts.clone())
+    };
+    // Trigger non-blocking refresh of WebView2 renderer PID → frame hosts cache
+    webviews::refresh_renderer_host_cache(&app, &services, renderer_hosts_arc.clone());
+    let snapshot_hosts = renderer_hosts_arc
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    stats::collect_ram_stats_with_attribution(&snapshot_hosts, &active_svc_hosts)
+}
+
+#[tauri::command]
+async fn set_split_ratio(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ratio: f64,
+) -> Result<AppStateSnapshot, String> {
+    let clamped = if ratio.is_finite() {
+        (ratio.clamp(0.2, 0.8) * 1000.0).round() / 1000.0
+    } else {
+        0.5
+    };
+    let (services, active_id, split_id, layout, snapshot) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.config.settings.split_ratio = clamped;
+        let _ = save_config(&app, &inner.config);
+        (
+            inner.config.services.clone(),
+            inner.config.active_service_id.clone(),
+            inner.config.settings.split_service_id.clone(),
+            inner.layout(),
+            inner.snapshot(&app),
+        )
+    };
+    webviews::resize_all(
+        &app,
+        &services,
+        active_id.as_deref(),
+        split_id.as_deref(),
+        &layout,
+    );
+    Ok(snapshot)
+}
+
+pub fn on_popout_closed(app: &AppHandle, service_id: &str) {
+    let (services, active_id, split_id, sleeping, overlay_open, layout, policies, open_ext) = {
+        let state = app.state::<AppState>();
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        if !inner.popped_out_ids.remove(service_id) {
+            return;
+        }
+        (
+            inner.config.services.clone(),
+            inner.config.active_service_id.clone(),
+            inner.config.settings.split_service_id.clone(),
+            inner.sleeping_ids.clone(),
+            inner.overlay_open,
+            inner.layout(),
+            inner.policies.clone(),
+            inner.config.settings.open_external_in_browser,
+        )
+    };
+    webviews::sync_visibility(
+        app,
+        &services,
+        active_id.as_deref(),
+        split_id.as_deref(),
+        &sleeping,
+        overlay_open,
+        &layout,
+        &policies,
+        open_ext,
+    );
+    refresh_tray_and_badges(app);
+}
+
+#[tauri::command]
+async fn popout_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppStateSnapshot, String> {
+    let (service, policies, open_ext) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        let svc = inner
+            .config
+            .services
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+            .ok_or_else(|| "Service not found".to_string())?;
+        inner.sleeping_ids.remove(&id);
+        inner.popped_out_ids.insert(id.clone());
+        if inner.config.settings.split_service_id.as_deref() == Some(id.as_str()) {
+            inner.config.settings.split_service_id = None;
+            let _ = save_config(&app, &inner.config);
+        }
+        (
+            svc,
+            inner.policies.clone(),
+            inner.config.settings.open_external_in_browser,
+        )
+    };
+
+    if let Err(err) = webviews::open_popout_service_window(&app, &service, &policies, open_ext) {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.popped_out_ids.remove(&id);
+        return Err(err);
+    }
+
+    let snapshot = {
+        let inner = state.inner.lock().expect("state lock poisoned");
+        inner.snapshot(&app)
+    };
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn dock_popout_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppStateSnapshot, String> {
+    webviews::close_popout_service_window(&app, &id);
+    let (
+        services,
+        active_id,
+        split_id,
+        sleeping,
+        overlay_open,
+        layout,
+        policies,
+        open_ext,
+        snapshot,
+    ) = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.popped_out_ids.remove(&id);
+        inner.sleeping_ids.remove(&id);
+        inner.config.active_service_id = Some(id.clone());
+        inner.overlay_open = false;
+        let _ = save_config(&app, &inner.config);
+        (
+            inner.config.services.clone(),
+            inner.config.active_service_id.clone(),
+            inner.config.settings.split_service_id.clone(),
+            inner.sleeping_ids.clone(),
+            inner.overlay_open,
+            inner.layout(),
+            inner.policies.clone(),
+            inner.config.settings.open_external_in_browser,
+            inner.snapshot(&app),
+        )
+    };
+    webviews::sync_visibility(
+        &app,
+        &services,
+        active_id.as_deref(),
+        split_id.as_deref(),
+        &sleeping,
+        overlay_open,
+        &layout,
+        &policies,
+        open_ext,
+    );
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn set_adblock_custom_rules(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rules: Vec<String>,
+) -> Result<AppStateSnapshot, String> {
+    if rules.len() > 200 {
+        return Err("Maximum of 200 custom ad-blocker rules allowed".into());
+    }
+    let cleaned: Vec<String> = rules
+        .into_iter()
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .collect();
+    for r in &cleaned {
+        if r.len() > 256 {
+            return Err("Custom ad-blocker rule exceeds 256 characters".into());
+        }
+    }
+    let snapshot = {
+        let mut inner = state.inner.lock().expect("state lock poisoned");
+        inner.policies.adblocker.set_custom_rules(&cleaned);
+        inner.config.settings.adblock_custom_rules = cleaned;
+        save_config(&app, &inner.config)?;
+        inner.snapshot(&app)
+    };
+    refresh_tray_and_badges(&app);
+    Ok(snapshot)
+}
+
+/// Downloads an official Trelli Windows NSIS installer from GitHub Releases and launches it.
+/// Strictly restricts downloads to `https://github.com/theblaydrunner/trelli/releases/download/..._x64-setup.exe`.
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    asset_url: String,
+) -> Result<(), String> {
+    let parsed = validate_http_url(&asset_url)?;
+    let url_str = parsed.as_str().to_string();
+    if !url_str.starts_with("https://github.com/theblaydrunner/trelli/releases/download/")
+        || !url_str.ends_with("_x64-setup.exe")
+    {
+        return Err(
+            "Refused to download untrusted installer URL (must be an official Trelli GitHub Release asset)"
+                .into(),
+        );
+    }
+
+    let dest = std::env::temp_dir().join("Trelli-Update-x64-setup.exe");
+    let dest_clone = dest.clone();
+    let url_clone = url_str.clone();
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let mut cmd = std::process::Command::new("curl.exe");
+        cmd.args([
+            "-fSL",
+            "--max-time",
+            "120",
+            "-o",
+            &dest_clone.to_string_lossy(),
+            &url_clone,
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let status = cmd
+            .status()
+            .map_err(|e| format!("Failed to run Windows downloader: {e}"))?;
+        if !status.success() {
+            return Err(format!("Download failed (exit code {:?})", status.code()));
+        }
+        let meta = std::fs::metadata(&dest_clone)
+            .map_err(|e| format!("Downloaded installer missing: {e}"))?;
+        if meta.len() < 100_000 {
+            let _ = std::fs::remove_file(&dest_clone);
+            return Err("Downloaded installer is unexpectedly small; aborted".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Downloader task failed: {e}"))??;
+
+    #[cfg(windows)]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let path_w = HSTRING::from(dest.to_string_lossy().as_ref());
+        let res = unsafe { ShellExecuteW(None, w!("open"), &path_w, None, None, SW_SHOWNORMAL) };
+        if (res.0 as isize) <= 32 {
+            return Err(format!(
+                "Failed to launch installer (ShellExecuteW code {})",
+                res.0 as isize
+            ));
+        }
+    }
+
+    state.quitting.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1941,8 +2323,10 @@ pub fn run() {
                 );
                 perms_map.insert(s.id.clone(), s.permissions.clone());
             }
+            let adblocker = AdBlocker::new(config.settings.adblock_enabled);
+            adblocker.set_custom_rules(&config.settings.adblock_custom_rules);
             let policies = RuntimePolicies {
-                adblocker: AdBlocker::new(config.settings.adblock_enabled),
+                adblocker,
                 allow_media_calls: Arc::new(AtomicBool::new(config.settings.allow_media_calls)),
                 spellcheck_enabled: Arc::new(AtomicBool::new(config.settings.spellcheck_enabled)),
                 download_dir: Arc::new(RwLock::new(config.settings.download_dir.clone())),
@@ -1954,6 +2338,7 @@ pub fn run() {
                 )),
                 desktop_notifications: Arc::new(RwLock::new(notif_map)),
                 service_permissions: Arc::new(RwLock::new(perms_map)),
+                renderer_hosts: Arc::new(RwLock::new(Vec::new())),
             };
             let layout = LayoutMetrics {
                 sidebar_width: config.effective_sidebar_width(),
@@ -1961,6 +2346,7 @@ pub fn run() {
                 titlebar_height: config.titlebar_height(),
                 address_bar_height: config.address_bar_height(),
                 layout_mode: config.settings.layout_mode.clone(),
+                split_ratio: config.settings.split_ratio,
             };
 
             let mut last_active = HashMap::new();
@@ -1990,6 +2376,7 @@ pub fn run() {
                     policies: policies.clone(),
                     unread_counts: HashMap::new(),
                     sleeping_ids: initial_sleeping.clone(),
+                    popped_out_ids: HashSet::new(),
                     last_active,
                 }),
                 quitting: AtomicBool::new(false),
@@ -2386,6 +2773,11 @@ pub fn run() {
             open_data_folder,
             open_external_url,
             get_ram_stats,
+            set_split_ratio,
+            popout_service,
+            dock_popout_service,
+            set_adblock_custom_rules,
+            download_and_install_update,
             get_storage_stats,
             clear_app_cache,
             set_split_service,

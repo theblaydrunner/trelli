@@ -2,14 +2,24 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ServiceRamInfo {
+    pub service_id: String,
+    pub ram_mb: f64,
+    pub shared_renderer: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RamStats {
     pub root_private_mb: f64,
     pub total_private_mb: f64,
     pub total_working_set_mb: f64,
+    pub engine_shared_mb: f64,
     pub system_ram_gb: f64,
     pub system_ram_pct: f64,
     pub process_count: usize,
     pub level: String, // "ok" | "warn" | "high"
+    pub service_ram: Vec<ServiceRamInfo>,
 }
 
 #[cfg(windows)]
@@ -149,11 +159,136 @@ pub fn collect_ram_stats() -> RamStats {
         root_private_mb: to_mb(root_priv_ws_bytes),
         total_private_mb,
         total_working_set_mb,
+        engine_shared_mb: (total_working_set_mb - to_mb(root_priv_ws_bytes)).max(0.0),
         system_ram_gb,
         system_ram_pct,
         process_count: tree_pids.len(),
         level,
+        service_ram: Vec::new(),
     }
+}
+
+#[cfg(windows)]
+pub fn process_private_ws_bytes(pid: u32) -> u64 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return 0;
+        };
+        let mut pmc2 = PROCESS_MEMORY_COUNTERS_EX2::default();
+        let size2 = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+        pmc2.cb = size2;
+        let bytes =
+            if K32GetProcessMemoryInfo(handle, &mut pmc2 as *mut _ as *mut _, size2).as_bool() {
+                pmc2.PrivateWorkingSetSize as u64
+            } else {
+                let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
+                let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+                pmc.cb = size;
+                if K32GetProcessMemoryInfo(handle, &mut pmc as *mut _ as *mut _, size).as_bool() {
+                    pmc.WorkingSetSize as u64
+                } else {
+                    0
+                }
+            };
+        let _ = CloseHandle(handle);
+        bytes
+    }
+}
+
+#[cfg(not(windows))]
+pub fn process_private_ws_bytes(_pid: u32) -> u64 {
+    0
+}
+
+fn base_domain_simple(host: &str) -> String {
+    let lower = host.to_ascii_lowercase();
+    let parts: Vec<&str> = lower.split('.').collect();
+    if parts.len() >= 2 {
+        format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1])
+    } else {
+        lower
+    }
+}
+
+/// Enriches `RamStats` with per-service Private Working Set attribution using live
+/// WebView2 renderer PID → frame host mappings (`GetProcessExtendedInfos`).
+pub fn collect_ram_stats_with_attribution(
+    renderer_hosts: &[(u32, Vec<String>)],
+    services: &[(String, String)], // (service_id, base_host)
+) -> RamStats {
+    use std::collections::{HashMap, HashSet};
+
+    let mut stats = collect_ram_stats();
+    if renderer_hosts.is_empty() || services.is_empty() {
+        return stats;
+    }
+
+    let svc_domains: Vec<(String, String)> = services
+        .iter()
+        .map(|(id, host)| (id.clone(), base_domain_simple(host)))
+        .collect();
+
+    let mut svc_bytes: HashMap<String, u64> = HashMap::new();
+    let mut svc_shared: HashSet<String> = HashSet::new();
+    let mut seen_pids: HashSet<u32> = HashSet::new();
+    let mut total_attributed_bytes: u64 = 0;
+
+    for (pid, hosts) in renderer_hosts {
+        if !seen_pids.insert(*pid) {
+            continue;
+        }
+        let pid_domains: HashSet<String> = hosts.iter().map(|h| base_domain_simple(h)).collect();
+        let matched_ids: Vec<&String> = svc_domains
+            .iter()
+            .filter(|(_, d)| pid_domains.contains(d))
+            .map(|(id, _)| id)
+            .collect();
+        if matched_ids.is_empty() {
+            continue;
+        }
+        let bytes = process_private_ws_bytes(*pid);
+        if bytes == 0 {
+            continue;
+        }
+        total_attributed_bytes = total_attributed_bytes.saturating_add(bytes);
+        let share = bytes / (matched_ids.len() as u64);
+        let is_shared = matched_ids.len() > 1;
+        for id in matched_ids {
+            *svc_bytes.entry(id.clone()).or_insert(0) += share;
+            if is_shared {
+                svc_shared.insert(id.clone());
+            }
+        }
+    }
+
+    let to_mb = |b: u64| ((b as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
+    let mut entries: Vec<ServiceRamInfo> = svc_bytes
+        .into_iter()
+        .map(|(service_id, b)| ServiceRamInfo {
+            shared_renderer: svc_shared.contains(&service_id),
+            service_id,
+            ram_mb: to_mb(b),
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        b.ram_mb
+            .partial_cmp(&a.ram_mb)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let attributed_mb = to_mb(total_attributed_bytes);
+    stats.engine_shared_mb =
+        (((stats.total_working_set_mb - stats.root_private_mb - attributed_mb).max(0.0)) * 10.0)
+            .round()
+            / 10.0;
+    stats.service_ram = entries;
+    stats
 }
 
 /// Returns Windows system memory load percentage (`0..=100`) from `GlobalMemoryStatusEx`.
@@ -404,9 +539,11 @@ pub fn collect_ram_stats() -> RamStats {
         root_private_mb: 0.0,
         total_private_mb: 0.0,
         total_working_set_mb: 0.0,
+        engine_shared_mb: 0.0,
         system_ram_gb: 0.0,
         system_ram_pct: 0.0,
         process_count: 1,
         level: "ok".into(),
+        service_ram: Vec::new(),
     }
 }

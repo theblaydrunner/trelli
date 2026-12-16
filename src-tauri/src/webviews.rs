@@ -14,6 +14,9 @@ use tauri::{
 use url::Url;
 use uuid::Uuid;
 
+pub type RendererHostList = Vec<(u32, Vec<String>)>;
+pub type RendererHostCache = Arc<RwLock<RendererHostList>>;
+
 #[derive(Clone)]
 pub struct RuntimePolicies {
     pub adblocker: AdBlocker,
@@ -26,6 +29,8 @@ pub struct RuntimePolicies {
     pub preferred_speaker_id: Arc<RwLock<Option<String>>>,
     pub desktop_notifications: Arc<RwLock<HashMap<String, bool>>>,
     pub service_permissions: Arc<RwLock<HashMap<String, ServicePermissions>>>,
+    /// Cached WebView2 renderer PID → active frame hostnames (updated non-blockingly via GetProcessExtendedInfos).
+    pub renderer_hosts: RendererHostCache,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,10 +196,15 @@ pub struct LayoutMetrics {
     pub titlebar_height: f64,
     pub address_bar_height: f64,
     pub layout_mode: String,
+    pub split_ratio: f64,
 }
 
 pub fn service_label(service_id: &str) -> String {
     format!("svc-{service_id}")
+}
+
+pub fn popout_label(service_id: &str) -> String {
+    format!("popout-{service_id}")
 }
 
 struct InitScriptConfig<'a> {
@@ -682,13 +692,21 @@ pub type RectBounds = (LogicalPosition<f64>, LogicalSize<f64>);
 pub fn compute_split_bounds(
     pos: LogicalPosition<f64>,
     size: LogicalSize<f64>,
+    split_ratio: f64,
 ) -> (RectBounds, RectBounds) {
-    let gap = 2.0;
-    let half_w = ((size.width - gap) / 2.0).max(1.0);
-    let left = (pos, LogicalSize::new(half_w, size.height));
+    let gap = 6.0;
+    let ratio = if split_ratio.is_finite() {
+        split_ratio.clamp(0.2, 0.8)
+    } else {
+        0.5
+    };
+    let avail = (size.width - gap).max(2.0);
+    let left_w = (avail * ratio).floor().max(1.0);
+    let right_w = (avail - left_w).max(1.0);
+    let left = (pos, LogicalSize::new(left_w, size.height));
     let right = (
-        LogicalPosition::new(pos.x + half_w + gap, pos.y),
-        LogicalSize::new((size.width - half_w - gap).max(1.0), size.height),
+        LogicalPosition::new(pos.x + left_w + gap, pos.y),
+        LogicalSize::new(right_w, size.height),
     );
     (left, right)
 }
@@ -862,6 +880,7 @@ struct NativeHookConfig {
     audio_muted: bool,
     isolated_profile: bool,
     notif_nonce: String,
+    custom_user_agent: Option<String>,
 }
 
 #[cfg(windows)]
@@ -872,13 +891,13 @@ fn attach_native_hooks(
     cfg: NativeHookConfig,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_13, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
-        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
-        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
-        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        ICoreWebView2Settings2, ICoreWebView2_13, ICoreWebView2_4, ICoreWebView2_8,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
@@ -950,6 +969,17 @@ fn attach_native_hooks(
         let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
 
         if let Ok(core) = controller.CoreWebView2() {
+            // 1b. Per-Service Custom User-Agent (ICoreWebView2Settings2::SetUserAgent)
+            if let Some(ref ua) = cfg.custom_user_agent {
+                if !ua.trim().is_empty() {
+                    if let Ok(settings) = core.Settings() {
+                        if let Ok(settings2) = settings.cast::<ICoreWebView2Settings2>() {
+                            let _ = settings2.SetUserAgent(&HSTRING::from(ua.trim()));
+                        }
+                    }
+                }
+            }
+
             // 2. Native WebView2 Preferred Color Scheme — ONLY set on isolated profiles so
             //    per-service changes never overwrite the shared profile for other services!
             //    Shared-profile services use per-webview CSS color-scheme + matchMedia shim.
@@ -970,8 +1000,9 @@ fn attach_native_hooks(
                 }
             }
 
-            // 3. Native Network-Layer Ad & Tracker Blocker (uBlock / EasyList rules)
+            // 3. Native Network-Layer EasyList / ABP Ad & Tracker Blocker
             let adblocker = policies.adblocker.clone();
+            let ad_origin = cfg.service_origin.clone();
             let _ =
                 core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
             let mut req_token = 0i64;
@@ -987,7 +1018,7 @@ fn attach_native_hooks(
                         let mut uri_ptr = PWSTR::null();
                         if req.Uri(&mut uri_ptr).is_ok() {
                             let uri = take_pwstr(uri_ptr);
-                            if adblocker.should_block(&uri) {
+                            if adblocker.should_block_request(&uri, ad_origin.as_deref()) {
                                 adblocker.record_block();
                                 if let Ok(resp) =
                                     env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))
@@ -1260,10 +1291,16 @@ pub fn ensure_service_webview(
         perm_cam: &service.permissions.camera,
     });
 
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
         .disable_drag_drop_handler()
-        .initialization_script(&init_script)
+        .initialization_script(&init_script);
+    if let Some(ref proxy) = service.proxy_server {
+        if !proxy.trim().is_empty() {
+            builder = builder.additional_browser_args(&format!("--proxy-server={}", proxy.trim()));
+        }
+    }
+    let builder = builder
         .on_navigation(move |url| {
             if let Ok(rules) = nav_rules.read() {
                 if let Some(rule) = match_link_rule(url, &rules) {
@@ -1351,6 +1388,7 @@ pub fn ensure_service_webview(
             audio_muted: service.audio_muted,
             isolated_profile: service.isolated_profile,
             notif_nonce,
+            custom_user_agent: service.custom_user_agent.clone(),
         },
     );
 
@@ -1475,9 +1513,14 @@ pub fn sync_visibility(
             && !sleeping_ids.contains(*sid)
             && services.iter().any(|s| s.id == *sid)
     });
-    let split_pair = bounds.map(|(p, s)| compute_split_bounds(p, s));
+    let split_pair = bounds.map(|(p, s)| compute_split_bounds(p, s, layout.split_ratio));
 
     for svc in services {
+        if app.get_webview_window(&popout_label(&svc.id)).is_some() {
+            // Service is popped out into its own floating window; keep embedded child closed.
+            close_service_webview(app, &svc.id);
+            continue;
+        }
         let label = service_label(&svc.id);
         let is_sleeping = sleeping_ids.contains(&svc.id);
         let is_primary =
@@ -1535,7 +1578,7 @@ pub fn resize_all(
     };
     let effective_split = split_service_id
         .filter(|sid| Some(*sid) != active_service_id && services.iter().any(|s| s.id == *sid));
-    let (left, right) = compute_split_bounds(pos, size);
+    let (left, right) = compute_split_bounds(pos, size, layout.split_ratio);
 
     for svc in services {
         if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
@@ -1680,6 +1723,336 @@ pub fn sync_island_window(
     let _ = island.show();
 }
 
+/// Applies a custom User-Agent live to an existing embedded or popped-out service WebView.
+#[cfg(windows)]
+pub fn apply_service_user_agent(app: &AppHandle, service_id: &str, ua: Option<&str>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2;
+    use windows::core::{Interface, HSTRING};
+
+    let ua_owned = ua.map(|s| s.trim().to_string()).unwrap_or_default();
+    if let Some(wv) = app.get_webview(&service_label(service_id)) {
+        let ua_str = ua_owned;
+        let _ = wv.with_webview(move |platform_wv| unsafe {
+            if let Ok(core) = platform_wv.controller().CoreWebView2() {
+                if let Ok(settings) = core.Settings() {
+                    if let Ok(settings2) = settings.cast::<ICoreWebView2Settings2>() {
+                        let _ = settings2.SetUserAgent(&HSTRING::from(ua_str));
+                    }
+                }
+            }
+        });
+    } else if let Some(win) = app.get_webview_window(&popout_label(service_id)) {
+        let ua_str = ua_owned;
+        let _ = win.with_webview(move |platform_wv| unsafe {
+            if let Ok(core) = platform_wv.controller().CoreWebView2() {
+                if let Ok(settings) = core.Settings() {
+                    if let Ok(settings2) = settings.cast::<ICoreWebView2Settings2>() {
+                        let _ = settings2.SetUserAgent(&HSTRING::from(ua_str));
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_service_user_agent(_app: &AppHandle, _service_id: &str, _ua: Option<&str>) {}
+
+/// Non-blockingly refreshes the WebView2 renderer PID → active frame hostnames map
+/// using `ICoreWebView2Environment13::GetProcessExtendedInfos` so per-service RAM
+/// attribution uses exact Windows Private Working Set measurements with 0ms UI blocking.
+#[cfg(windows)]
+pub fn refresh_renderer_host_cache(
+    app: &AppHandle,
+    services: &[ServiceInstance],
+    renderer_hosts: RendererHostCache,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment13, COREWEBVIEW2_PROCESS_KIND_RENDERER,
+    };
+    use webview2_com::{take_pwstr, GetProcessExtendedInfosCompletedHandler};
+    use windows::core::{Interface, PWSTR};
+
+    // Collect one representative webview per distinct environment (shared + each isolated profile)
+    let mut seen_shared = false;
+    let mut targets: Vec<tauri::Webview> = Vec::new();
+    for svc in services {
+        if !svc.isolated_profile {
+            if seen_shared {
+                continue;
+            }
+            if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
+                seen_shared = true;
+                targets.push(wv);
+            }
+        } else if let Some(wv) = app.get_webview(&service_label(&svc.id)) {
+            targets.push(wv);
+        }
+    }
+
+    if targets.is_empty() {
+        if let Ok(mut g) = renderer_hosts.write() {
+            g.clear();
+        }
+        return;
+    }
+
+    let accum: Arc<std::sync::Mutex<RendererHostList>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let remaining = Arc::new(std::sync::atomic::AtomicUsize::new(targets.len()));
+
+    for wv in targets {
+        let accum_c = accum.clone();
+        let rem_c = remaining.clone();
+        let dest_c = renderer_hosts.clone();
+        let _ = wv.with_webview(move |platform_wv| unsafe {
+            let env = platform_wv.environment();
+            let Ok(env13) = env.cast::<ICoreWebView2Environment13>() else {
+                if rem_c.fetch_sub(1, Ordering::AcqRel) == 1 {
+                    if let (Ok(src), Ok(mut dst)) = (accum_c.lock(), dest_c.write()) {
+                        *dst = src.clone();
+                    }
+                }
+                return;
+            };
+
+            let accum_cb = accum_c.clone();
+            let rem_cb = rem_c.clone();
+            let dest_cb = dest_c.clone();
+            let handler =
+                GetProcessExtendedInfosCompletedHandler::create(Box::new(move |_hr, list| {
+                    if let Some(list) = list {
+                        let mut count = 0u32;
+                        if list.Count(&mut count).is_ok() {
+                            let mut batch: Vec<(u32, Vec<String>)> = Vec::new();
+                            for i in 0..count {
+                                let Ok(ext) = list.GetValueAtIndex(i) else {
+                                    continue;
+                                };
+                                let Ok(info) = ext.ProcessInfo() else {
+                                    continue;
+                                };
+                                let mut kind = Default::default();
+                                if info.Kind(&mut kind).is_err()
+                                    || kind != COREWEBVIEW2_PROCESS_KIND_RENDERER
+                                {
+                                    continue;
+                                }
+                                let mut pid = 0i32;
+                                if info.ProcessId(&mut pid).is_err() || pid <= 0 {
+                                    continue;
+                                }
+                                let mut hosts = Vec::new();
+                                if let Ok(frames) = ext.AssociatedFrameInfos() {
+                                    if let Ok(iter) = frames.GetIterator() {
+                                        let mut has_current = windows::core::BOOL::from(false);
+                                        while iter.HasCurrent(&mut has_current).is_ok()
+                                            && has_current.as_bool()
+                                        {
+                                            if let Ok(frame) = iter.GetCurrent() {
+                                                let mut ptr = PWSTR::null();
+                                                if frame.Source(&mut ptr).is_ok() {
+                                                    let src = take_pwstr(ptr);
+                                                    if let Ok(u) = Url::parse(&src) {
+                                                        if let Some(h) = u.host_str() {
+                                                            hosts.push(h.to_ascii_lowercase());
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            let mut moved = windows::core::BOOL::from(false);
+                                            if iter.MoveNext(&mut moved).is_err()
+                                                || !moved.as_bool()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                if !hosts.is_empty() {
+                                    batch.push((pid as u32, hosts));
+                                }
+                            }
+                            if let Ok(mut guard) = accum_cb.lock() {
+                                guard.extend(batch);
+                            }
+                        }
+                    }
+                    if rem_cb.fetch_sub(1, Ordering::AcqRel) == 1 {
+                        if let (Ok(src), Ok(mut dst)) = (accum_cb.lock(), dest_cb.write()) {
+                            *dst = src.clone();
+                        }
+                    }
+                    Ok(())
+                }));
+
+            if env13.GetProcessExtendedInfos(&handler).is_err()
+                && rem_c.fetch_sub(1, Ordering::AcqRel) == 1
+            {
+                if let (Ok(src), Ok(mut dst)) = (accum_c.lock(), dest_c.write()) {
+                    *dst = src.clone();
+                }
+            }
+        });
+    }
+}
+
+#[cfg(not(windows))]
+pub fn refresh_renderer_host_cache(
+    _app: &AppHandle,
+    _services: &[ServiceInstance],
+    _renderer_hosts: Arc<RwLock<Vec<(u32, Vec<String>)>>>,
+) {
+}
+
+/// Detaches a service into its own native floating Tauri window sharing the exact same
+/// local WebView2 profile so logins stay intact while closing the embedded child to avoid
+/// duplicate renderer RAM.
+pub fn open_popout_service_window(
+    app: &AppHandle,
+    service: &ServiceInstance,
+    policies: &RuntimePolicies,
+    open_external_in_browser: bool,
+) -> Result<(), String> {
+    let label = popout_label(&service.id);
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    // Close embedded child webview first so we never run two renderers for the same service.
+    close_service_webview(app, &service.id);
+
+    let parsed_url =
+        Url::parse(&service.url).map_err(|e| format!("Invalid URL '{}': {e}", service.url))?;
+    let service_base = parsed_url.host_str().map(base_domain).unwrap_or_default();
+    let data_dir = service_data_dir(app, service)?;
+
+    let nav_base = service_base.clone();
+    let nav_rules = policies.link_rules.clone();
+    let popup_base = service_base;
+    let popup_rules = policies.link_rules.clone();
+    let mic_pref = policies
+        .preferred_mic_id
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
+    let cam_pref = policies
+        .preferred_cam_id
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
+    let spk_pref = policies
+        .preferred_speaker_id
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
+    let notif_nonce = Uuid::new_v4().to_string();
+    let init_script = service_init_script(&InitScriptConfig {
+        dark_mode: &service.dark_mode,
+        spellcheck: policies.spellcheck_enabled.load(Ordering::Relaxed),
+        mic_id: mic_pref.as_deref(),
+        cam_id: cam_pref.as_deref(),
+        speaker_id: spk_pref.as_deref(),
+        custom_css: service.custom_css.as_deref(),
+        desktop_notifications: service.desktop_notifications && !service.muted,
+        notif_nonce: &notif_nonce,
+        perm_mic: &service.permissions.microphone,
+        perm_cam: &service.permissions.camera,
+    });
+
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
+        .title(format!("{} — Trelli", service.name))
+        .inner_size(1040.0, 740.0)
+        .min_inner_size(420.0, 360.0)
+        .center()
+        .data_directory(data_dir)
+        .disable_drag_drop_handler()
+        .initialization_script(&init_script);
+
+    if let Some(ref proxy) = service.proxy_server {
+        if !proxy.trim().is_empty() {
+            builder = builder.additional_browser_args(&format!("--proxy-server={}", proxy.trim()));
+        }
+    }
+
+    let win = builder
+        .on_navigation(move |url| {
+            if let Ok(rules) = nav_rules.read() {
+                if let Some(rule) = match_link_rule(url, &rules) {
+                    if rule.action == "in-app" {
+                        return true;
+                    }
+                    open_with_rule(url, &rule);
+                    return false;
+                }
+            }
+            if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
+                matches!(url.scheme(), "http" | "https" | "about" | "blob")
+            } else {
+                let _ = open_external_clean(url.as_str());
+                false
+            }
+        })
+        .on_new_window(move |url, _features| {
+            if let Ok(rules) = popup_rules.read() {
+                if let Some(rule) = match_link_rule(&url, &rules) {
+                    if rule.action == "in-app" {
+                        return NewWindowResponse::Allow;
+                    }
+                    open_with_rule(&url, &rule);
+                    return NewWindowResponse::Deny;
+                }
+            }
+            if should_keep_in_webview(&url, &popup_base)
+                || (!open_external_in_browser && matches!(url.scheme(), "http" | "https"))
+            {
+                NewWindowResponse::Allow
+            } else {
+                let _ = open_external_clean(url.as_str());
+                NewWindowResponse::Deny
+            }
+        })
+        .build()
+        .map_err(|e| format!("Failed to pop out '{}': {e}", service.name))?;
+
+    let _ = win.set_zoom(service.zoom_factor.clamp(0.5, 2.0));
+    if let Some(wv) = app.get_webview(&label) {
+        attach_native_hooks(
+            &wv,
+            app.clone(),
+            policies.clone(),
+            NativeHookConfig {
+                service_id: service.id.clone(),
+                service_origin: normalized_origin(&service.url),
+                dark_mode: service.dark_mode.clone(),
+                audio_muted: service.audio_muted,
+                isolated_profile: service.isolated_profile,
+                notif_nonce,
+                custom_user_agent: service.custom_user_agent.clone(),
+            },
+        );
+    }
+
+    let close_app = app.clone();
+    let close_svc_id = service.id.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            crate::on_popout_closed(&close_app, &close_svc_id);
+        }
+    });
+
+    Ok(())
+}
+
+pub fn close_popout_service_window(app: &AppHandle, service_id: &str) {
+    if let Some(win) = app.get_webview_window(&popout_label(service_id)) {
+        let _ = win.close();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1761,6 +2134,7 @@ mod tests {
             titlebar_height: 36.0,
             address_bar_height: 0.0,
             layout_mode: "vertical-left".into(),
+            split_ratio: 0.5,
         };
         let (p, s) = compute_bounds(1200.0, 800.0, &m);
         assert_eq!((p.x, p.y, s.width, s.height), (64.0, 36.0, 1136.0, 764.0));
@@ -1781,11 +2155,11 @@ mod tests {
         let (p, s) = compute_bounds(1200.0, 800.0, &m);
         assert_eq!((p.x, p.y, s.width, s.height), (0.0, 36.0, 1200.0, 764.0));
 
-        let ((lp, ls), (rp, rs)) = compute_split_bounds(p, s);
-        assert_eq!((lp.x, lp.y, ls.width, ls.height), (0.0, 36.0, 599.0, 764.0));
+        let ((lp, ls), (rp, rs)) = compute_split_bounds(p, s, 0.5);
+        assert_eq!((lp.x, lp.y, ls.width, ls.height), (0.0, 36.0, 597.0, 764.0));
         assert_eq!(
             (rp.x, rp.y, rs.width, rs.height),
-            (601.0, 36.0, 599.0, 764.0)
+            (603.0, 36.0, 597.0, 764.0)
         );
     }
 

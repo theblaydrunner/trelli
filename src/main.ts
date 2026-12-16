@@ -94,6 +94,8 @@ let state: AppStateSnapshot = {
     activeWorkspace: null,
     autoSleepHiddenWorkspace: false,
     splitServiceId: null,
+    splitRatio: 0.5,
+    adblockCustomRules: [],
     showShortcutHints: true,
     confirmBeforeRemove: true,
     workspacePresets: [],
@@ -101,10 +103,12 @@ let state: AppStateSnapshot = {
     adaptiveMemorySaver: false,
   },
   dataDir: "",
-  version: "1.2.0",
+  version: "1.4.0",
   blockedRequests: 0,
+  adblockRuleCount: 0,
   unreadCounts: {},
   sleepingIds: [],
+  poppedOutIds: [],
   inQuietHours: false,
 };
 
@@ -162,6 +166,24 @@ const setDefaultSleepEl = document.getElementById("set-default-sleep") as HTMLSe
 const svcEditGroupEl = document.getElementById("svc-edit-group") as HTMLInputElement;
 const svcEditDividerEl = document.getElementById("svc-edit-divider") as HTMLInputElement;
 const svcEditCssEl = document.getElementById("svc-edit-css") as HTMLTextAreaElement;
+const svcEditUaPresetEl = document.getElementById("svc-edit-ua-preset") as HTMLSelectElement;
+const svcEditUaEl = document.getElementById("svc-edit-ua") as HTMLInputElement;
+const svcEditProxyEl = document.getElementById("svc-edit-proxy") as HTMLInputElement;
+const splitResizerEl = document.getElementById("split-resizer")!;
+const ramEngineValEl = document.getElementById("ram-engine-val")!;
+const setAdblockRulesEl = document.getElementById("set-adblock-rules") as HTMLTextAreaElement;
+const btnInstallUpdateEl = document.getElementById("btn-install-update") as HTMLButtonElement;
+
+const UA_PRESETS: Record<string, string> = {
+  chrome:
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  edge:
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+  firefox:
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+  safari:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+};
 const workspaceSwitcherEl = document.getElementById("workspace-switcher")!;
 const titlebarSplitPill = document.getElementById("titlebar-split-pill")!;
 const titlebarSplitName = document.getElementById("titlebar-split-name")!;
@@ -429,6 +451,13 @@ function applyChromeSettings() {
   document.documentElement.style.setProperty("--icon-gap", `${state.settings.iconGap || 9}px`);
   const islandPct = state.settings.islandOffsetPct ?? 50;
   document.documentElement.style.setProperty("--island-offset", `${Math.max(0, Math.min(72, islandPct * 0.72))}%`);
+  const splitRatio = Math.max(0.2, Math.min(0.8, state.settings.splitRatio || 0.5));
+  document.documentElement.style.setProperty("--split-ratio", `${(splitRatio * 100).toFixed(2)}%`);
+  const hasSplit =
+    Boolean(state.settings.splitServiceId) &&
+    state.settings.splitServiceId !== state.activeServiceId &&
+    state.services.some((s) => s.id === state.settings.splitServiceId);
+  splitResizerEl.classList.toggle("hidden", !hasSplit);
   addressBarEl.classList.toggle("hidden", !state.settings.showAddressBar);
   if (!state.settings.miniMode) {
     document.documentElement.style.setProperty("--sidebar-width", `${state.settings.sidebarWidth}px`);
@@ -867,17 +896,23 @@ function buildServiceButton(svc: ServiceInstance, shortcutIdx: number, silenced:
     unread > 0
       ? `<span class="unread-badge${isMutedEffective ? " muted" : ""}">${unread > 99 ? "99+" : unread}</span>`
       : "";
+  const isPoppedOut = (state.poppedOutIds || []).includes(svc.id);
   const sleepHtml = isSleeping ? `<span class="sleep-pill">🌙</span>` : "";
+  const popoutHtml = isPoppedOut ? `<span class="popout-badge" title="Popped out in separate window">↗</span>` : "";
   const badgeHtml = svc.emojiTag ? `<span class="emoji-badge">${escapeHtml(svc.emojiTag)}</span>` : "";
   const splitHtml =
     state.settings.splitServiceId === svc.id && state.activeServiceId !== svc.id
       ? `<span class="split-badge-pill" title="Pinned in Split-View">◫</span>`
       : "";
   const labelHtml = `<span class="service-pill-label">${escapeHtml(svc.name)}</span>`;
-  btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, safeColor)}${labelHtml}${unreadHtml}${sleepHtml}${badgeHtml}${splitHtml}`;
+  btn.innerHTML = `${glyphFor(svc.catalogId, svc.iconLabel, safeColor)}${labelHtml}${unreadHtml}${sleepHtml}${popoutHtml}${badgeHtml}${splitHtml}`;
 
   btn.addEventListener("click", () => {
     if (Date.now() < suppressRailClickUntil) return;
+    if ((state.poppedOutIds || []).includes(svc.id)) {
+      void invoke("popout_service", { id: svc.id });
+      return;
+    }
     void switchService(svc.id);
   });
 
@@ -1237,6 +1272,11 @@ async function openServiceSettingsModal(serviceId: string) {
   svcEditGroupEl.value = svc.group ?? "";
   svcEditDividerEl.checked = Boolean(svc.dividerAfter);
   svcEditCssEl.value = svc.customCss ?? "";
+  const uaVal = svc.customUserAgent ?? "";
+  svcEditUaEl.value = uaVal;
+  const matchedPreset = Object.entries(UA_PRESETS).find(([, v]) => v === uaVal)?.[0];
+  svcEditUaPresetEl.value = !uaVal ? "" : matchedPreset ?? "custom";
+  svcEditProxyEl.value = svc.proxyServer ?? "";
   svcDarkModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.dm === editingDarkMode);
   });
@@ -1356,6 +1396,10 @@ function renderSettingsModal() {
   setNotifSoundEl.value = state.settings.notificationSound || "glass-drop";
   setDownloadDirEl.value = state.settings.downloadDir ?? "";
   setUiFontEl.value = state.settings.uiFont || "theme-default";
+  setAdblockRulesEl.value = (state.settings.adblockCustomRules || []).join("\n");
+  if (state.adblockRuleCount > 0) {
+    adblockCounterEl.textContent = `${state.adblockRuleCount} rules · ${state.blockedRequests} blocked`;
+  }
   renderLinkRulesList();
   setSettingsModeEl.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", (b.dataset.simple === "true") === Boolean(state.settings.simpleSettings));
@@ -1671,6 +1715,24 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
         const nextId = state.settings.splitServiceId === svc.id ? null : svc.id;
         state = await invoke<AppStateSnapshot>("set_split_service", { id: nextId });
         renderSidebar();
+      },
+    },
+    {
+      label: (state.poppedOutIds || []).includes(svc.id)
+        ? "Dock back to Trelli"
+        : "Pop out into separate window ↗",
+      onClick: async () => {
+        await closeAllOverlays();
+        try {
+          if ((state.poppedOutIds || []).includes(svc.id)) {
+            state = await invoke<AppStateSnapshot>("dock_popout_service", { id: svc.id });
+          } else {
+            state = await invoke<AppStateSnapshot>("popout_service", { id: svc.id });
+          }
+          renderSidebar();
+        } catch (err) {
+          await uiAlert("Window error", String(err));
+        }
       },
     },
     ...(folderEntries.length > 0 ? [{ sep: true }, ...folderEntries] : []),
@@ -2039,11 +2101,31 @@ async function refreshRamStats() {
         ? ` · ${stats.systemRamPct.toFixed(1)}% of ${Math.round(stats.systemRamGb)} GB`
         : "";
     ramTotalValEl.textContent = `${stats.totalWorkingSetMb.toFixed(0)} MiB`;
+    ramEngineValEl.textContent = `${Math.round(stats.engineSharedMb ?? 0)} MiB`;
     ramShellValEl.textContent = `Shell ${stats.rootPrivateMb.toFixed(1)} MiB · ${stats.processCount} procs${pctPart}`;
 
+    const ramBySvc = new Map((stats.serviceRam || []).map((r) => [r.serviceId, r]));
     ramServiceListEl.innerHTML = "";
     for (const svc of state.services) {
       const sleeping = state.sleepingIds.includes(svc.id);
+      const poppedOut = (state.poppedOutIds || []).includes(svc.id);
+      const entry = ramBySvc.get(svc.id);
+      const mb = entry ? entry.ramMb : null;
+      const ramBadgeClass =
+        mb === null ? "" : mb >= 350 ? "ram-high" : mb >= 150 ? "ram-warn" : "ram-ok";
+      const ramPillHtml = sleeping
+        ? `<span class="ram-tab-pill">0 MiB</span>`
+        : mb !== null
+          ? `<span class="ram-tab-pill ${ramBadgeClass}" title="${entry!.sharedRenderer ? "Shared WebView2 renderer process (pro-rated)" : "Dedicated WebView2 renderer Private Working Set"}">${mb.toFixed(1)} MiB${entry!.sharedRenderer ? " ~" : ""}</span>`
+          : `<span class="ram-tab-pill">Active</span>`;
+      const statusText = sleeping
+        ? "🌙 Sleeping (0 MiB)"
+        : poppedOut
+          ? "↗ Popped-out Window"
+          : entry?.sharedRenderer
+            ? "● Active (shared renderer)"
+            : "● Active WebView2";
+
       const row = document.createElement("div");
       row.className = "settings-svc-row";
       row.innerHTML = `
@@ -2053,18 +2135,24 @@ async function refreshRamStats() {
           </div>
           <div>
             <div class="catalog-name">${escapeHtml(svc.name)}</div>
-            <div class="settings-svc-url">${sleeping ? "🌙 Sleeping (0 MiB)" : "● Active WebView2"}</div>
+            <div class="settings-svc-url">${statusText}</div>
           </div>
         </div>
-        <button class="ghost-btn">${sleeping ? "Wake" : "Sleep"}</button>
+        <div class="svc-row-badges" style="gap:8px">
+          ${ramPillHtml}
+          <button class="ghost-btn">${poppedOut ? "Dock" : sleeping ? "Wake" : "Sleep"}</button>
+        </div>
       `;
       row.querySelector("button")!.addEventListener("click", async () => {
-        if (sleeping) {
+        if (poppedOut) {
+          state = await invoke<AppStateSnapshot>("dock_popout_service", { id: svc.id });
+          renderSidebar();
+        } else if (sleeping) {
           await wakeServiceBackground(svc.id);
         } else {
           await sleepService(svc.id);
         }
-        setTimeout(() => void refreshRamStats(), 400);
+        setTimeout(() => void refreshRamStats(), 450);
       });
       ramServiceListEl.appendChild(row);
     }
@@ -2379,10 +2467,43 @@ document.getElementById("svc-btn-save")!.addEventListener("click", async () => {
       group: svcEditGroupEl.value.trim() || null,
       dividerAfter: svcEditDividerEl.checked,
       customCss: svcEditCssEl.value,
+      customUserAgent: svcEditUaEl.value.trim(),
+      proxyServer: svcEditProxyEl.value.trim(),
     },
   });
   await closeAllOverlays();
   renderSidebar();
+});
+
+svcEditUaPresetEl.addEventListener("change", () => {
+  const val = svcEditUaPresetEl.value;
+  if (!val) {
+    svcEditUaEl.value = "";
+  } else if (UA_PRESETS[val]) {
+    svcEditUaEl.value = UA_PRESETS[val];
+  } else {
+    svcEditUaEl.focus();
+  }
+});
+
+svcEditUaEl.addEventListener("input", () => {
+  const v = svcEditUaEl.value.trim();
+  const matched = Object.entries(UA_PRESETS).find(([, p]) => p === v)?.[0];
+  svcEditUaPresetEl.value = !v ? "" : matched ?? "custom";
+});
+
+document.getElementById("btn-save-adblock-rules")!.addEventListener("click", async () => {
+  const rules = setAdblockRulesEl.value
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  try {
+    state = await invoke<AppStateSnapshot>("set_adblock_custom_rules", { rules });
+    renderSettingsModal();
+    await uiAlert("Ad-Blocker Updated", `Applied ${state.adblockRuleCount} active filter rules.`);
+  } catch (err) {
+    await uiAlert("Invalid Ad-Blocker Rules", String(err));
+  }
 });
 
 document.getElementById("svc-btn-mark-read")!.addEventListener("click", async () => {
@@ -2593,12 +2714,16 @@ importBackupFileEl.addEventListener("change", async () => {
   }
 });
 
-// About & Live GitHub Update Checker
+// About & Live GitHub Update Checker + 1-Click Installer
 let latestReleaseUrl = "https://github.com/theblaydrunner/trelli/releases/latest";
+let latestInstallerUrl: string | null = null;
+let latestVersionTag = "";
 
 document.getElementById("btn-check-updates")!.addEventListener("click", async () => {
   updateStatusEl.textContent = "Checking GitHub Releases…";
   btnOpenReleasesEl.classList.add("hidden");
+  btnInstallUpdateEl.classList.add("hidden");
+  latestInstallerUrl = null;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 10000);
   try {
@@ -2607,19 +2732,38 @@ document.getElementById("btn-check-updates")!.addEventListener("click", async ()
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`GitHub API returned HTTP ${res.status}`);
-    const data = (await res.json()) as { tag_name?: string; html_url?: string };
+    const data = (await res.json()) as {
+      tag_name?: string;
+      html_url?: string;
+      assets?: { name?: string; browser_download_url?: string }[];
+    };
     const latestTag = (data.tag_name ?? "").replace(/^v/i, "").trim();
     if (!latestTag) {
       throw new Error("Release metadata did not include a valid version tag");
     }
+    latestVersionTag = latestTag;
     const candidateUrl = data.html_url ?? "";
     latestReleaseUrl = isTrustedReleaseUrl(candidateUrl)
       ? candidateUrl
       : "https://github.com/theblaydrunner/trelli/releases/latest";
 
+    const setupAsset = (data.assets || []).find(
+      (a) =>
+        typeof a.name === "string" &&
+        a.name.endsWith("_x64-setup.exe") &&
+        typeof a.browser_download_url === "string" &&
+        a.browser_download_url.startsWith("https://github.com/theblaydrunner/trelli/releases/download/")
+    );
+    if (setupAsset?.browser_download_url) {
+      latestInstallerUrl = setupAsset.browser_download_url;
+    }
+
     const cmp = compareSemver(latestTag, state.version);
     if (cmp > 0) {
-      updateStatusEl.textContent = `New update available: v${latestTag} (you have v${state.version}).`;
+      updateStatusEl.textContent = `New update available: v${latestTag} (you have v${state.version}). Your logins & settings are preserved.`;
+      if (latestInstallerUrl) {
+        btnInstallUpdateEl.classList.remove("hidden");
+      }
       btnOpenReleasesEl.classList.remove("hidden");
     } else if (cmp < 0) {
       updateStatusEl.textContent = `You're running a newer build (v${state.version}) than the latest release (v${latestTag}).`;
@@ -2634,6 +2778,26 @@ document.getElementById("btn-check-updates")!.addEventListener("click", async ()
     }
   } finally {
     window.clearTimeout(timer);
+  }
+});
+
+btnInstallUpdateEl.addEventListener("click", async () => {
+  if (!latestInstallerUrl) return;
+  const ok = await uiConfirm(
+    `Install Trelli v${latestVersionTag}?`,
+    "Trelli will download the official Windows installer from GitHub Releases, launch it, and close so the update can finish cleanly. All local logins and settings are preserved.",
+    "Download & Install",
+    false
+  );
+  if (!ok) return;
+  btnInstallUpdateEl.disabled = true;
+  updateStatusEl.textContent = `Downloading Trelli v${latestVersionTag} installer from GitHub Releases…`;
+  try {
+    await invoke("download_and_install_update", { assetUrl: latestInstallerUrl });
+  } catch (err) {
+    btnInstallUpdateEl.disabled = false;
+    updateStatusEl.textContent = `Auto-install failed: ${String(err)}`;
+    await uiAlert("Update Download Failed", String(err));
   }
 });
 
@@ -2819,6 +2983,42 @@ sidebarResizerEl.addEventListener("mousedown", (e) => {
         iconSize: liveIcon,
       });
     }
+    await setOverlayOpen(false);
+  };
+
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+});
+
+// v1.3: Draggable Split-View Resize Gutter (double-click resets to 50/50)
+splitResizerEl.addEventListener("dblclick", async () => {
+  document.documentElement.style.setProperty("--split-ratio", "50%");
+  state = await invoke<AppStateSnapshot>("set_split_ratio", { ratio: 0.5 });
+});
+
+splitResizerEl.addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  const stageEl = document.getElementById("stage")!;
+  const rect = stageEl.getBoundingClientRect();
+  if (rect.width <= 10) return;
+
+  splitResizerEl.classList.add("dragging");
+  document.body.style.cursor = "col-resize";
+  let liveRatio = state.settings.splitRatio || 0.5;
+  void setOverlayOpen(true);
+
+  const onMove = (ev: MouseEvent) => {
+    const raw = (ev.clientX - rect.left) / rect.width;
+    liveRatio = Math.max(0.2, Math.min(0.8, Math.round(raw * 200) / 200));
+    document.documentElement.style.setProperty("--split-ratio", `${(liveRatio * 100).toFixed(2)}%`);
+  };
+
+  const onUp = async () => {
+    splitResizerEl.classList.remove("dragging");
+    document.body.style.cursor = "";
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+    state = await invoke<AppStateSnapshot>("set_split_ratio", { ratio: liveRatio });
     await setOverlayOpen(false);
   };
 
