@@ -2580,6 +2580,34 @@ pub fn run() {
                         );
                         sync_island_from_state(&evt_handle);
                     }
+                    WindowEvent::Focused(true) => {
+                        let state = evt_handle.state::<AppState>();
+                        let (should_sync, svcs, active_id, split_id, metrics) = {
+                            let inner = state.inner.lock().expect("state lock poisoned");
+                            let active_sleeping = inner
+                                .config
+                                .active_service_id
+                                .as_ref()
+                                .map(|id| inner.sleeping_ids.contains(id))
+                                .unwrap_or(true);
+                            (
+                                !inner.overlay_open && !active_sleeping,
+                                inner.config.services.clone(),
+                                inner.config.active_service_id.clone(),
+                                inner.config.settings.split_service_id.clone(),
+                                inner.layout(),
+                            )
+                        };
+                        if should_sync {
+                            webviews::resize_all(
+                                &evt_handle,
+                                &svcs,
+                                active_id.as_deref(),
+                                split_id.as_deref(),
+                                &metrics,
+                            );
+                        }
+                    }
                     WindowEvent::CloseRequested { api, .. } => {
                         let state = evt_handle.state::<AppState>();
                         if state.quitting.load(Ordering::SeqCst) {
@@ -2745,15 +2773,49 @@ pub fn run() {
                     &handle, svc, &layout, &policies, open_ext, is_active,
                 );
             }
-            if split_id.is_some() {
-                webviews::resize_all(
-                    &handle,
-                    &services,
-                    active_id.as_deref(),
-                    split_id.as_deref(),
-                    &layout,
-                );
-            }
+            webviews::resize_all(
+                &handle,
+                &services,
+                active_id.as_deref(),
+                split_id.as_deref(),
+                &layout,
+            );
+
+            // Post-boot compositor sync: on a cold Windows restart, DWM/GPU initialization can
+            // finish slightly after Tauri's setup() returns. Re-sync bounds & DirectComposition
+            // visibility shortly after startup so the active service never stays blank.
+            let boot_handle = handle.clone();
+            std::thread::spawn(move || {
+                for delay_ms in [350u64, 1400u64] {
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                    let (should_sync, svcs, act_id, spl_id, metrics) = {
+                        let state = boot_handle.state::<AppState>();
+                        let inner = state.inner.lock().expect("state lock poisoned");
+                        let active_sleeping = inner
+                            .config
+                            .active_service_id
+                            .as_ref()
+                            .map(|id| inner.sleeping_ids.contains(id))
+                            .unwrap_or(true);
+                        (
+                            !inner.overlay_open && !active_sleeping,
+                            inner.config.services.clone(),
+                            inner.config.active_service_id.clone(),
+                            inner.config.settings.split_service_id.clone(),
+                            inner.layout(),
+                        )
+                    };
+                    if should_sync {
+                        webviews::resize_all(
+                            &boot_handle,
+                            &svcs,
+                            act_id.as_deref(),
+                            spl_id.as_deref(),
+                            &metrics,
+                        );
+                    }
+                }
+            });
 
             sync_island_from_state(&handle);
             Ok(())

@@ -935,13 +935,14 @@ fn attach_native_hooks(
     cfg: NativeHookConfig,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Settings2, ICoreWebView2_13, ICoreWebView2_4, ICoreWebView2_8,
-        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
-        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-        COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY,
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        ICoreWebView2Controller2, ICoreWebView2Settings2, ICoreWebView2_13, ICoreWebView2_4,
+        ICoreWebView2_8, COREWEBVIEW2_COLOR, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
@@ -957,6 +958,30 @@ fn attach_native_hooks(
     let _ = webview.with_webview(move |platform_wv| unsafe {
         let controller = platform_wv.controller();
         let env = platform_wv.environment();
+
+        // 0. Ensure an opaque DirectComposition background on child service WebViews so a
+        //    cold-boot / GPU-driver-init race can never leave the surface alpha-transparent
+        //    (visible mouse tooltips over Trelli's blank shell background).
+        if let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() {
+            let is_light = matches!(cfg.dark_mode.as_str(), "native-light" | "force-light");
+            let bg = if is_light {
+                COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 255,
+                    G: 255,
+                    B: 255,
+                }
+            } else {
+                COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 11,
+                    G: 15,
+                    B: 23,
+                }
+            };
+            let _ = ctrl2.SetDefaultBackgroundColor(bg);
+        }
+        let _ = controller.NotifyParentWindowPositionChanged();
 
         // 1. Native keyboard shortcuts even when child webview has focus
         let mut key_token = 0i64;
@@ -1592,6 +1617,7 @@ pub fn sync_visibility(
                 resume_service_webview(app, &svc.id);
                 apply_memory_target(&wv, false);
                 let _ = wv.show();
+                poke_webview_compositor(&wv);
                 if is_primary {
                     let _ = wv.set_focus();
                 }
@@ -1636,9 +1662,29 @@ pub fn resize_all(
             };
             let _ = wv.set_position(p);
             let _ = wv.set_size(s);
+            if active_service_id == Some(svc.id.as_str())
+                || effective_split == Some(svc.id.as_str())
+            {
+                poke_webview_compositor(&wv);
+            }
         }
     }
 }
+
+/// Nudges WebView2's DirectComposition controller (`NotifyParentWindowPositionChanged` +
+/// `SetIsVisible(true)`) so child surfaces always paint reliably after cold Windows boot,
+/// tray restore, or display/GPU wake.
+#[cfg(windows)]
+pub fn poke_webview_compositor(webview: &tauri::Webview) {
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        let ctrl = platform_wv.controller();
+        let _ = ctrl.SetIsVisible(true);
+        let _ = ctrl.NotifyParentWindowPositionChanged();
+    });
+}
+
+#[cfg(not(windows))]
+pub fn poke_webview_compositor(_webview: &tauri::Webview) {}
 
 pub fn set_service_zoom_webview(
     app: &AppHandle,

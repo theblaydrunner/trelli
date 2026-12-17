@@ -2,6 +2,10 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.4.2] - 2026-12-17
+### Fixed
+- **Blank / Transparent WebView2 After Cold Windows Restart (`webviews.rs`, `lib.rs`):** Fixed a DirectComposition cold-boot race where an active service (e.g. WhatsApp) loaded its DOM and showed hover tooltips while rendering as a blank/transparent surface over Trelli's background. Child service controllers now explicitly set an opaque `ICoreWebView2Controller2::SetDefaultBackgroundColor`, call `NotifyParentWindowPositionChanged` + `SetIsVisible(true)` on show/focus/resize, and run a lightweight post-boot compositor sync (350ms & 1400ms after startup).
+
 ## [1.4.1] - 2026-12-17
 ### Fixed & Hardened (Public Release Readiness)
 - **GitHub Actions CI/CD (`ci.yml`, `release.yml`):** Updated `pnpm/action-setup` from v9 to v12 to match `pnpm-lock.yaml`, and added automatic `SHA256SUMS.txt` generation to every tagged release.
