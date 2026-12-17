@@ -25,7 +25,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 12
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -50,13 +50,19 @@ jobs:
       - name: Build Tauri Windows NSIS installer
         run: pnpm tauri build
 
-      - name: Package portable ZIP
+      - name: Package portable ZIP & SHA256SUMS
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
           $exe = "src-tauri/target/release/trelli.exe"
           $zip = "Trelli-$tag-portable-x64.zip"
           Compress-Archive -Path $exe, "README.md", "LICENSE" -DestinationPath $zip -Force
+          $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/Trelli_*_x64-setup.exe" | Select-Object -First 1
+          $sums = @(
+            "$((Get-FileHash $nsis.FullName -Algorithm SHA256).Hash.ToLower())  $($nsis.Name)"
+            "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip"
+          )
+          [System.IO.File]::WriteAllLines("SHA256SUMS.txt", $sums, (New-Object System.Text.UTF8Encoding($false)))
           Write-Output "PORTABLE_ZIP=$zip" >> $env:GITHUB_ENV
 
       - name: Publish GitHub Release
@@ -65,4 +71,5 @@ jobs:
           files: |
             src-tauri/target/release/bundle/nsis/Trelli_*_x64-setup.exe
             ${{ env.PORTABLE_ZIP }}
+            SHA256SUMS.txt
           generate_release_notes: true

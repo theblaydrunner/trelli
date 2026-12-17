@@ -55,6 +55,14 @@ struct AppStateSnapshot {
     sleeping_ids: Vec<String>,
     popped_out_ids: Vec<String>,
     in_quiet_hours: bool,
+    is_portable_install: bool,
+}
+
+fn detect_is_portable() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|dir| !dir.join("uninstall.exe").exists()))
+        .unwrap_or(true)
 }
 
 impl AppStateInner {
@@ -124,6 +132,7 @@ impl AppStateInner {
             sleeping_ids: self.sleeping_ids.iter().cloned().collect(),
             popped_out_ids: self.popped_out_ids.iter().cloned().collect(),
             in_quiet_hours: self.is_in_quiet_hours(),
+            is_portable_install: detect_is_portable(),
         }
     }
 }

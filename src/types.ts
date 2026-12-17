@@ -198,6 +198,7 @@ export interface AppStateSnapshot {
   sleepingIds: string[];
   poppedOutIds: string[];
   inQuietHours: boolean;
+  isPortableInstall?: boolean;
 }
 
 export type CatalogCategory =

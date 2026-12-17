@@ -15,6 +15,9 @@
       <img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" alt="MIT License" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0ea5e9?style=flat-square" alt="Windows 10/11" />
+    <a href="https://github.com/theblaydrunner/trelli/actions/workflows/ci.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/theblaydrunner/trelli/ci.yml?style=flat-square&label=Windows%20CI" alt="Windows CI" />
+    </a>
     <img src="https://img.shields.io/badge/Installer-~1.4%20MiB-a78bfa?style=flat-square" alt="1.4 MiB Installer" />
     <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2%20%2B%20WebView2-f97316?style=flat-square" alt="Rust + Tauri v2 + WebView2" />
   </p>
@@ -125,9 +128,10 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 
 1. Go to the **[Latest GitHub Release](https://github.com/theblaydrunner/trelli/releases/latest)**.
 2. Choose your preferred format:
-   - **Recommended — Windows Installer (`Trelli_1.2.0_x64-setup.exe`, `1.29 MiB`):** Installs cleanly per-user (no admin required) with Start Menu & Desktop shortcuts.
-   - **Portable ZIP (`Trelli-v1.2.0-portable-x64.zip`):** Extract anywhere and double-click `trelli.exe`.
-3. *(First run)* If Windows SmartScreen appears on an unsigned open-source build, click **More info → Run anyway**.
+   - **Recommended — Windows Installer (`Trelli_1.4.1_x64-setup.exe`, `~1.4 MiB`):** Installs cleanly per-user (no admin UAC required) with Start Menu & Desktop shortcuts, clean uninstall, and 1-click in-app updates.
+   - **Portable ZIP (`Trelli-v1.4.1-portable-x64.zip`):** Extract anywhere and double-click `trelli.exe`. (Your logins and settings still live safely in `%LOCALAPPDATA%\app.trelli.desktop`.)
+3. **Windows SmartScreen Note (Unsigned Open-Source Build):** Because Trelli is free, independent open-source software without a paid Authenticode certificate, Windows Defender SmartScreen may show *"Windows protected your PC — Unknown publisher"* on first run. Click **More info → Run anyway** — or verify the download against `SHA256SUMS.txt` on the Release page (or build directly from source below).
+4. **Enterprise SSO / Custom Auth Domains:** Common SSO providers (Google, Microsoft Entra, Apple/iCloud, Okta, OneLogin, PingIdentity, Auth0, Duo) stay inside the app automatically. If a corporate login uses a custom SSO domain that bounces to your browser, add it once under **Settings → General → Custom Link Routing Rules → Keep In-App**.
 
 ---
 
@@ -137,7 +141,7 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 - **[Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)** — How Trelli's single-window multi-webview engine, unified `profiles/shared` environment, and Win32/COM hooks work.
 - **[Troubleshooting & FAQ (`docs/TROUBLESHOOTING.md`)](docs/TROUBLESHOOTING.md)** — SmartScreen, Passkeys, cache cleaning, 8 GB laptop tuning, and mic/camera tips.
 - **[Design System (`docs/DESIGN.md`)](docs/DESIGN.md)** — Visual craft principles and theme tokens.
-- **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)** — Full version history from `v0.1.0` to `v1.2.0`.
+- **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)** — Full version history from `v0.1.0` to `v1.4.1`.
 
 ---
 

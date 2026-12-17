@@ -2,6 +2,14 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.4.1] - 2026-12-17
+### Fixed & Hardened (Public Release Readiness)
+- **GitHub Actions CI/CD (`ci.yml`, `release.yml`):** Updated `pnpm/action-setup` from v9 to v12 to match `pnpm-lock.yaml`, and added automatic `SHA256SUMS.txt` generation to every tagged release.
+- **Mixed-DPI Multi-Monitor Dynamic Notch (`webviews.rs`):** Positioned the floating Dynamic Notch window before sizing using explicit `PhysicalSize` scaled by the main window's DPI factor so dragging across mixed-DPI monitors never mis-scales the dock.
+- **Portable vs. Installed 1-Click Updater (`lib.rs`, `main.ts`):** Detects portable installs (absence of `uninstall.exe` beside `trelli.exe`) so *Settings → About* clearly directs portable users to the Portable ZIP instead of unexpectedly running the NSIS installer.
+- **Enterprise SSO & Catalog Companion Domains (`webviews.rs`):** Added Okta (`okta.com`, `oktapreview.com`, `okta-emea.com`, `okta.eu`), OneLogin, PingIdentity/PingOne, JumpCloud, Apple/iCloud, WeChat (`qq.com`), Shopee, Lazada, and TikTok Shop companion auth domains with exact domain-boundary matching and unit tests.
+- **Newcomer Docs (`README.md`):** Added Windows CI status badge, clear Windows SmartScreen + `SHA256SUMS.txt` verification guidance, and Enterprise SSO Custom Link Routing tip.
+
 ## [1.4.0] - 2026-12-16
 ### Added (v1.3 + v1.4 Combined Milestone)
 - **Live Per-Tab RAM Attribution (`stats.rs`, `webviews.rs`):** The Live Memory Monitor (`#modal-ram`) now shows a 3-card summary (**Total Private RAM**, **Shared Engine**, **Rust Shell**) plus per-service Private Working Set MiB badges via non-blocking WebView2 `ICoreWebView2Environment13::GetProcessExtendedInfos` matching Windows Task Manager byte-for-byte.

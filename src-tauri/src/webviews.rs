@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use tauri::webview::{NewWindowResponse, WebviewBuilder, WebviewWindowBuilder};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
+    WebviewUrl,
 };
 use url::Url;
 use uuid::Uuid;
@@ -608,6 +609,42 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
         "proton.me" | "protonmail.com" => {
             host_in_list(&lower, &["proton.me", "protonmail.com", "proton.ch"])
         }
+        "icloud.com" => host_in_list(&lower, &["icloud.com", "apple.com", "apple-cloudkit.com"]),
+        "wechat.com" | "qq.com" => host_in_list(&lower, &["wechat.com", "qq.com"]),
+        "shopee.com" => host_in_list(
+            &lower,
+            &[
+                "shopee.com",
+                "shopeemobile.com",
+                "shopee.sg",
+                "shopee.com.my",
+                "shopee.co.id",
+                "shopee.ph",
+                "shopee.co.th",
+                "shopee.vn",
+            ],
+        ),
+        "lazada.com" => host_in_list(
+            &lower,
+            &[
+                "lazada.com",
+                "lazada.sg",
+                "lazada.com.my",
+                "lazada.co.id",
+                "lazada.com.ph",
+                "lazada.co.th",
+                "lazada.vn",
+            ],
+        ),
+        "tiktok.com" | "tiktokshop.com" => host_in_list(
+            &lower,
+            &[
+                "tiktok.com",
+                "tiktokshop.com",
+                "tiktokv.com",
+                "bytedance.com",
+            ],
+        ),
         "google.com" => is_google_domain(&lower),
         _ => false,
     };
@@ -633,6 +670,13 @@ fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
         "account.proton.me",
         "auth0.com",
         "okta.com",
+        "oktapreview.com",
+        "okta-emea.com",
+        "okta.eu",
+        "onelogin.com",
+        "pingidentity.com",
+        "pingone.com",
+        "jumpcloud.com",
         "duosecurity.com",
         "recaptcha.net",
         "hcaptcha.com",
@@ -1718,8 +1762,13 @@ pub fn sync_island_window(
     let phys_y = phys_pos.y
         + ((layout.titlebar_height + layout.address_bar_height + 6.0) * scale).round() as i32;
 
-    let _ = island.set_size(LogicalSize::new(island_w, island_h));
+    let phys_w = (island_w * scale).round().max(1.0) as u32;
+    let phys_h = (island_h * scale).round().max(1.0) as u32;
+
+    // Position BEFORE sizing in Physical coordinates so mixed-DPI multi-monitor setups
+    // never apply the wrong monitor's scale factor to the floating Dynamic Notch.
     let _ = island.set_position(PhysicalPosition::new(phys_x, phys_y));
+    let _ = island.set_size(PhysicalSize::new(phys_w, phys_h));
     let _ = island.show();
 }
 
@@ -2117,6 +2166,14 @@ mod tests {
         let external = Url::parse("https://news.ycombinator.com/item?id=1").unwrap();
         assert!(!should_keep_in_webview(&external, "whatsapp.com"));
         assert!(!should_keep_in_webview(&external, "live.com"));
+
+        // Enterprise SSO (Okta/OneLogin/Ping) & iCloud/WeChat/Shopee companions stay in-webview
+        let okta = Url::parse("https://acme.okta.com/app/slack/sso/saml").unwrap();
+        assert!(should_keep_in_webview(&okta, "slack.com"));
+        let icloud_auth = Url::parse("https://idmsa.apple.com/appleauth/auth").unwrap();
+        assert!(should_keep_in_webview(&icloud_auth, "icloud.com"));
+        let wechat_qr = Url::parse("https://login.weixin.qq.com/l/xyz").unwrap();
+        assert!(should_keep_in_webview(&wechat_qr, "wechat.com"));
 
         // Security: spoofed lookalike Google auth domains MUST NOT stay in-webview!
         let spoofed = Url::parse("https://accounts.google.attacker.com/login").unwrap();

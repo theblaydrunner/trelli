@@ -2760,7 +2760,13 @@ document.getElementById("btn-check-updates")!.addEventListener("click", async ()
 
     const cmp = compareSemver(latestTag, state.version);
     if (cmp > 0) {
-      updateStatusEl.textContent = `New update available: v${latestTag} (you have v${state.version}). Your logins & settings are preserved.`;
+      if (state.isPortableInstall) {
+        updateStatusEl.textContent = `New update available: v${latestTag} (you have v${state.version}, Portable edition). Download the Portable ZIP from GitHub Releases to replace your trelli.exe, or install the Windows Installer below.`;
+        btnInstallUpdateEl.textContent = "Install Windows Installer";
+      } else {
+        updateStatusEl.textContent = `New update available: v${latestTag} (you have v${state.version}). Your logins & settings are preserved.`;
+        btnInstallUpdateEl.textContent = "Install Update Now (1-Click)";
+      }
       if (latestInstallerUrl) {
         btnInstallUpdateEl.classList.remove("hidden");
       }
