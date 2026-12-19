@@ -145,29 +145,69 @@ fn spawn_clean_command(program: &str, args: &[&str]) -> Result<(), String> {
         .map_err(|e| format!("Failed to launch '{program}': {e}"))
 }
 
+#[cfg(windows)]
+fn shell_execute_http_url(validated_url: &str) -> Result<(), String> {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let should_uninit = hr.is_ok();
+        let url_w = HSTRING::from(validated_url);
+        let res = ShellExecuteW(None, w!("open"), &url_w, None, None, SW_SHOWNORMAL);
+        if should_uninit {
+            CoUninitialize();
+        }
+        if (res.0 as isize) > 32 {
+            Ok(())
+        } else {
+            Err(format!(
+                "Windows failed to open external URL (ShellExecuteW code {})",
+                res.0 as isize
+            ))
+        }
+    }
+}
+
 /// Opens an HTTP/HTTPS URL in the user's default browser without passing it through a shell.
+/// Runs on a dedicated STA thread so it never hits `RPC_E_CANTCALLOUT_ININPUTSYNCCALL`
+/// when invoked from a WebView2 COM callback.
 pub fn open_external_clean(raw_url: &str) -> Result<(), String> {
     let validated = validate_http_url(raw_url)?;
     #[cfg(windows)]
     {
-        use windows::core::{w, HSTRING};
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-        let url_w = HSTRING::from(validated.as_str());
-        let res = unsafe { ShellExecuteW(None, w!("open"), &url_w, None, None, SW_SHOWNORMAL) };
-        if (res.0 as isize) > 32 {
-            return Ok(());
-        }
-        Err(format!(
-            "Windows failed to open external URL (ShellExecuteW code {})",
-            res.0 as isize
-        ))
+        let url_owned = validated.to_string();
+        std::thread::spawn(move || shell_execute_http_url(&url_owned))
+            .join()
+            .map_err(|_| "External URL launcher thread panicked".to_string())?
     }
     #[cfg(not(windows))]
     {
         tauri_plugin_opener::open_url(validated.as_str(), None::<&str>)
             .map_err(|e| format!("Failed to open URL: {e}"))
+    }
+}
+
+/// Fire-and-forget variant for WebView2 `on_navigation` / `on_new_window` COM callbacks so
+/// launching the default browser never blocks or fails inside an input-synchronous COM call.
+pub fn open_external_clean_async(raw_url: &str) {
+    let Ok(validated) = validate_http_url(raw_url) else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        let url_owned = validated.to_string();
+        std::thread::spawn(move || {
+            let _ = shell_execute_http_url(&url_owned);
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tauri_plugin_opener::open_url(validated.as_str(), None::<&str>);
     }
 }
 
@@ -182,10 +222,10 @@ fn open_with_rule(url: &Url, rule: &LinkRule) {
                     return;
                 }
             }
-            let _ = open_external_clean(validated.as_str());
+            open_external_clean_async(validated.as_str());
         }
         _ => {
-            let _ = open_external_clean(validated.as_str());
+            open_external_clean_async(validated.as_str());
         }
     }
 }
@@ -556,6 +596,13 @@ fn is_google_domain(lower_host: &str) -> bool {
 
 fn is_auth_or_companion_host(host: &str, service_base_domain: &str) -> bool {
     let lower = host.to_ascii_lowercase();
+    // Outbound external link-shim redirectors (Meta/Messenger/Instagram) should open in default browser
+    if matches!(
+        lower.as_str(),
+        "l.facebook.com" | "lm.facebook.com" | "l.messenger.com" | "l.instagram.com"
+    ) {
+        return false;
+    }
     if host_matches(&lower, service_base_domain) {
         return true;
     }
@@ -1383,7 +1430,7 @@ pub fn ensure_service_webview(
             if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
                 matches!(url.scheme(), "http" | "https" | "about" | "blob")
             } else {
-                let _ = open_external_clean(url.as_str());
+                open_external_clean_async(url.as_str());
                 false
             }
         })
@@ -1436,7 +1483,7 @@ pub fn ensure_service_webview(
                     NewWindowResponse::Deny
                 }
             } else {
-                let _ = open_external_clean(url.as_str());
+                open_external_clean_async(url.as_str());
                 NewWindowResponse::Deny
             }
         });
@@ -2087,7 +2134,7 @@ pub fn open_popout_service_window(
             if !open_external_in_browser || should_keep_in_webview(url, &nav_base) {
                 matches!(url.scheme(), "http" | "https" | "about" | "blob")
             } else {
-                let _ = open_external_clean(url.as_str());
+                open_external_clean_async(url.as_str());
                 false
             }
         })
@@ -2106,7 +2153,7 @@ pub fn open_popout_service_window(
             {
                 NewWindowResponse::Allow
             } else {
-                let _ = open_external_clean(url.as_str());
+                open_external_clean_async(url.as_str());
                 NewWindowResponse::Deny
             }
         })
