@@ -162,10 +162,27 @@ fn build_styled_tray_rgba(style: &str) -> Option<(Vec<u8>, u32, u32)> {
 
             Some((rgba, w, h))
         }
+        "dark-glass" => {
+            let base = Image::from_bytes(include_bytes!("../icons/dark-128.png")).ok()?;
+            Some((base.rgba().to_vec(), base.width(), base.height()))
+        }
         _ => {
             let base = Image::from_bytes(include_bytes!("../icons/32x32.png")).ok()?;
             Some((base.rgba().to_vec(), base.width(), base.height()))
         }
+    }
+}
+
+/// High-resolution icon for the Windows taskbar & window titlebar (128x128 for Glass styles).
+pub fn styled_taskbar_icon(style: &str) -> Option<Image<'static>> {
+    match style {
+        "dark-glass" => Image::from_bytes(include_bytes!("../icons/dark-128.png"))
+            .ok()
+            .map(|img| img.to_owned()),
+        "mono-white" | "neon-cyan" | "minimal-dot" => styled_tray_icon(style, false),
+        _ => Image::from_bytes(include_bytes!("../icons/128x128.png"))
+            .ok()
+            .map(|img| img.to_owned()),
     }
 }
 

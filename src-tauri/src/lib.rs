@@ -193,6 +193,9 @@ pub fn refresh_tray_and_badges(app: &AppHandle) {
     }
 
     if let Some(win) = app.get_window("main") {
+        if let Some(tb_icon) = notifications::styled_taskbar_icon(&tray_style) {
+            let _ = win.set_icon(tb_icon);
+        }
         if alert_total > 0 {
             let _ = win.set_overlay_icon(Some(notifications::taskbar_unread_badge()));
         } else {

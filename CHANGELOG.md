@@ -2,6 +2,11 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.4.5] - 2026-12-19
+### Improved
+- **Light-Mode Transparent App Icon (Zero Black Border):** Replaced the `.exe` / Start Menu / Windows Taskbar icon with a crisp light-mode frosted-glass Trelli icon on a 100% transparent background (multi-resolution lossless PNG-in-ICO `16..256px`), eliminating the dark outer border on Start Menu & Desktop shortcuts.
+- **Live Taskbar & System Tray Icon Switcher:** *Settings → Appearance → Taskbar & system tray icon* now updates **both** the Windows Taskbar/Window icon and the System Tray icon live with 5 styles: **Light**, **Dark**, **Mono**, **Neon**, and **Ring**.
+
 ## [1.4.4] - 2026-12-19
 ### Fixed
 - **Bulletproof External Link Opening in WhatsApp & Web Apps (`webviews.rs`):** Added an authenticated JS capture-phase `click` + `window.open` external-link bridge (`__trelli_open_ext__`) directly into service WebViews so `<a target="_blank" rel="noopener noreferrer">` links and rich preview cards (like Amazon/WhatsApp link cards) always open reliably in your default browser even when WebView2 suppresses `NewWindowRequested`, plus a shell-free Windows registry `UserChoice` default-browser fallback if `ShellExecuteW` ever fails.

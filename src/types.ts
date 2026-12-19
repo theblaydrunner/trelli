@@ -64,7 +64,7 @@ export type IconPack = "glass" | "oled-neon" | "vivid" | "mono" | "brand-hq";
 export type UiMode = "dark" | "light";
 export type TileShape = "squircle" | "rounded" | "circle" | "sharp";
 export type GlassBlur = "off" | "subtle" | "full";
-export type TrayIconStyle = "glass" | "mono-white" | "neon-cyan" | "minimal-dot";
+export type TrayIconStyle = "glass" | "dark-glass" | "mono-white" | "neon-cyan" | "minimal-dot";
 export type LayoutMode =
   | "vertical-left"
   | "vertical-right"
