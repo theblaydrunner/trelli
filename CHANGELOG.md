@@ -2,6 +2,10 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.4.4] - 2026-12-19
+### Fixed
+- **Bulletproof External Link Opening in WhatsApp & Web Apps (`webviews.rs`):** Added an authenticated JS capture-phase `click` + `window.open` external-link bridge (`__trelli_open_ext__`) directly into service WebViews so `<a target="_blank" rel="noopener noreferrer">` links and rich preview cards (like Amazon/WhatsApp link cards) always open reliably in your default browser even when WebView2 suppresses `NewWindowRequested`, plus a shell-free Windows registry `UserChoice` default-browser fallback if `ShellExecuteW` ever fails.
+
 ## [1.4.3] - 2026-12-19
 ### Fixed
 - **External Links in WhatsApp / Chat Apps Not Opening Default Browser (`webviews.rs`):** Fixed a regression where calling Win32 `ShellExecuteW` synchronously inside WebView2's input-synchronous `NewWindowRequested` COM callback silently failed on Windows (`RPC_E_CANTCALLOUT_ININPUTSYNCCALL`). External HTTP/HTTPS launches now run shell-free on a dedicated STA thread (`open_external_clean_async`) so clicking links in WhatsApp, Messenger, Gmail, etc. opens Firefox/your default browser immediately.

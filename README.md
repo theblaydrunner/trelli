@@ -53,7 +53,7 @@
 
 Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chromium + Node.js, routinely consume **1.5 – 2.5 GB+ RAM** and **100+ MB** of installer bloat, or lock workspaces behind monthly subscriptions. **Trelli** uses Windows' native **WebView2** with a pure-Rust multi-tier memory governor:
 
-| Metric *(Windows 11 x64, Task Manager Private Working Set)* | Trelli `v1.4.3` | Electron Hubs *(Rambox / Ferdium)* |
+| Metric *(Windows 11 x64, Task Manager Private Working Set)* | Trelli `v1.4.4` | Electron Hubs *(Rambox / Ferdium)* |
 | :--- | :--- | :--- |
 | **Installer Size** | **`1.39 MiB`** (NSIS) / **`3.57 MiB`** (Portable) | `85 – 190 MiB` |
 | **Rust Shell Footprint** | **`~2 – 6 MiB`** Private Working Set | `180 – 350 MiB` (Node + Electron) |
@@ -121,8 +121,8 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 
 1. Head to the **[Latest GitHub Release](https://github.com/theblaydrunner/trelli/releases/latest)**.
 2. Download your preferred build:
-   - **Recommended — Windows Installer (`Trelli_1.4.3_x64-setup.exe`, `1.39 MiB`):** Per-user install (no admin UAC required) with Start Menu & Desktop shortcuts, clean uninstall, and **1-click in-app updates** (*Settings → About*).
-   - **Portable ZIP (`Trelli-v1.4.3-portable-x64.zip`):** Extract anywhere and run `trelli.exe` directly. *(Your logins and config are stored locally in `%LOCALAPPDATA%\app.trelli.desktop`.)*
+   - **Recommended — Windows Installer (`Trelli_1.4.4_x64-setup.exe`, `1.39 MiB`):** Per-user install (no admin UAC required) with Start Menu & Desktop shortcuts, clean uninstall, and **1-click in-app updates** (*Settings → About*).
+   - **Portable ZIP (`Trelli-v1.4.4-portable-x64.zip`):** Extract anywhere and run `trelli.exe` directly. *(Your logins and config are stored locally in `%LOCALAPPDATA%\app.trelli.desktop`.)*
 3. **Windows SmartScreen Note (Unsigned Open-Source Build):** Because Trelli is independent, free open-source software without a paid Authenticode certificate, Windows SmartScreen may show *"Windows protected your PC — Unknown publisher"* on first run. Click **More info → Run anyway** — or verify the file hash against `SHA256SUMS.txt` on the Release page (or build directly from source below).
 
 ### Quick Start (30 Seconds)
@@ -139,7 +139,7 @@ Electron-based hubs (Rambox, Ferdium, Wavebox, Franz) bundle a full copy of Chro
 - **[User Guide (`docs/GUIDE.md`)](docs/GUIDE.md)** — Walkthrough of multi-account setup, RAM tuning, Split-View, Workspace Presets, Audio/Video testing, and shortcuts.
 - **[Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)** — Single-window multi-webview design, `profiles/shared` engine, Win32/COM hooks, and measured 1/5/10/20-service RAM benchmarks.
 - **[Troubleshooting & FAQ (`docs/TROUBLESHOOTING.md`)](docs/TROUBLESHOOTING.md)** — SmartScreen, Passkeys, cache cleaning, 8 GB laptop tuning, and mic/camera tips.
-- **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)** — Full version history from `v0.1.0` to `v1.4.3`.
+- **[Changelog (`CHANGELOG.md`)](CHANGELOG.md)** — Full version history from `v0.1.0` to `v1.4.4`.
 
 ---
 

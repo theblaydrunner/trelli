@@ -146,6 +146,41 @@ fn spawn_clean_command(program: &str, args: &[&str]) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+fn fallback_launch_default_https_browser(validated_url: &str) -> Result<(), String> {
+    use winreg::enums::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let choice = hkcu
+        .open_subkey(
+            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+        )
+        .map_err(|e| format!("Could not read HTTPS UserChoice: {e}"))?;
+    let prog_id: String = choice
+        .get_value("ProgId")
+        .map_err(|e| format!("Could not read HTTPS ProgId: {e}"))?;
+
+    let hkcr = RegKey::predef(HKEY_CLASSES_ROOT);
+    let cmd_key = hkcr
+        .open_subkey(format!(r"{prog_id}\shell\open\command"))
+        .map_err(|e| format!("Could not read browser command for {prog_id}: {e}"))?;
+    let raw_cmd: String = cmd_key
+        .get_value("")
+        .map_err(|e| format!("Empty browser command for {prog_id}: {e}"))?;
+
+    let trimmed = raw_cmd.trim();
+    let exe = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("")
+    } else {
+        trimmed.split_whitespace().next().unwrap_or("")
+    };
+    if exe.is_empty() || !Path::new(exe).is_file() {
+        return Err(format!("Default browser executable not found: '{exe}'"));
+    }
+    spawn_clean_command(exe, &[validated_url])
+}
+
+#[cfg(windows)]
 fn shell_execute_http_url(validated_url: &str) -> Result<(), String> {
     use windows::core::{w, HSTRING};
     use windows::Win32::System::Com::{
@@ -163,14 +198,10 @@ fn shell_execute_http_url(validated_url: &str) -> Result<(), String> {
             CoUninitialize();
         }
         if (res.0 as isize) > 32 {
-            Ok(())
-        } else {
-            Err(format!(
-                "Windows failed to open external URL (ShellExecuteW code {})",
-                res.0 as isize
-            ))
+            return Ok(());
         }
     }
+    fallback_launch_default_https_browser(validated_url)
 }
 
 /// Opens an HTTP/HTTPS URL in the user's default browser without passing it through a shell.
@@ -259,6 +290,7 @@ struct InitScriptConfig<'a> {
     notif_nonce: &'a str,
     perm_mic: &'a str,
     perm_cam: &'a str,
+    open_external_in_browser: bool,
 }
 
 fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
@@ -273,6 +305,7 @@ fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
     let perm_cam_json = serde_json::to_string(cfg.perm_cam).unwrap_or_else(|_| "\"ask\"".into());
     let spellcheck = cfg.spellcheck;
     let desktop_notifications = cfg.desktop_notifications;
+    let open_external_in_browser = cfg.open_external_in_browser;
     format!(
         r#"(function() {{
   const STYLE_ID = 'trelli-force-dark-style';
@@ -280,6 +313,7 @@ fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
   const SCHEME_STYLE_ID = 'trelli-color-scheme-style';
   const CUSTOM_CSS_ID = 'trelli-custom-user-css';
   const NOTIF_TOKEN = '__trelli_notif_click__:' + {nonce_json};
+  const OPEN_EXT_PREFIX = '__trelli_open_ext__:' + {nonce_json} + ':';
   const CSS = `
     html {{
       filter: invert(0.92) hue-rotate(180deg) !important;
@@ -518,6 +552,68 @@ fn service_init_script(cfg: &InitScriptConfig<'_>) -> String {
       return OrigNotification.requestPermission(cb);
     }};
     try {{ window.Notification = TrelliNotification; }} catch (_) {{}}
+  }}
+  if ({open_external_in_browser} && window.chrome && window.chrome.webview) {{
+    const baseDom = (h) => {{
+      const p = String(h || '').toLowerCase().split('.');
+      return p.length >= 2 ? p[p.length - 2] + '.' + p[p.length - 1] : p[0] || '';
+    }};
+    const isExternalTarget = (raw) => {{
+      try {{
+        const u = new URL(raw, window.location.href);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+        const h = u.hostname.toLowerCase();
+        if (h === 'l.facebook.com' || h === 'lm.facebook.com' || h === 'l.messenger.com' || h === 'l.instagram.com') {{
+          return u.href;
+        }}
+        if (baseDom(h) === baseDom(window.location.hostname)) return null;
+        const keepHints = [
+          'google.', 'microsoft', 'live.com', 'office.com', 'office365.com', 'cloud.microsoft',
+          'msauth.net', 'msftauth.net', 'apple.com', 'okta', 'onelogin.com', 'pingidentity.com',
+          'pingone.com', 'auth0.com', 'duosecurity.com', 'openai.com', 'anthropic.com',
+          'proton.me', 'protonmail.com', 'whatsapp.', 'facebook.com', 'messenger.com',
+          'instagram.com', 'meta.com', 'recaptcha.net', 'hcaptcha.com', 'challenges.cloudflare.com'
+        ];
+        if (keepHints.some((k) => h.includes(k))) return null;
+        return u.href;
+      }} catch (_) {{
+        return null;
+      }}
+    }};
+    document.addEventListener('click', function(e) {{
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+      let anchor = null;
+      for (const node of path) {{
+        if (node && node.tagName === 'A' && node.href) {{
+          anchor = node;
+          break;
+        }}
+      }}
+      if (!anchor) return;
+      const tgt = (anchor.getAttribute('target') || '').toLowerCase();
+      const rel = (anchor.getAttribute('rel') || '').toLowerCase();
+      if (tgt !== '_blank' && !rel.includes('noopener') && !rel.includes('noreferrer')) return;
+      const extUrl = isExternalTarget(anchor.href);
+      if (extUrl) {{
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.chrome.webview.postMessage(OPEN_EXT_PREFIX + extUrl);
+      }}
+    }}, true);
+    const origOpen = window.open;
+    if (typeof origOpen === 'function') {{
+      window.open = function(url, target, features) {{
+        if (typeof url === 'string' && url.trim()) {{
+          const extUrl = isExternalTarget(url);
+          if (extUrl) {{
+            window.chrome.webview.postMessage(OPEN_EXT_PREFIX + extUrl);
+            return null;
+          }}
+        }}
+        return origOpen.apply(this, arguments);
+      }};
+    }}
   }}
   const applyInitial = () => {{
     window.__trelliSetColorScheme(activeThemeMode);
@@ -1306,12 +1402,15 @@ fn attach_native_hooks(
             }));
             let _ = core.add_SourceChanged(&src_handler, &mut src_token);
 
-            // 9. Clicking a native Windows notification restores Trelli & jumps to that service/chat
-            //    (authenticated with per-webview closure nonce so arbitrary page scripts cannot spoof it)
+            // 9. Authenticated WebMessage bridge:
+            //    - Notification click restores Trelli & jumps to that service/chat
+            //    - External link click/window.open opens directly in default browser (or link rule)
             let mut msg_token = 0i64;
             let msg_app = app.clone();
             let msg_svc_id = cfg.service_id;
+            let msg_rules = policies.link_rules.clone();
             let expected_token = format!("__trelli_notif_click__:{}", cfg.notif_nonce);
+            let expected_link_prefix = format!("__trelli_open_ext__:{}:", cfg.notif_nonce);
             let msg_handler =
                 WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
                     if let Some(args) = args {
@@ -1320,6 +1419,24 @@ fn attach_native_hooks(
                             let msg = take_pwstr(ptr);
                             if msg == expected_token {
                                 crate::focus_service_from_notification(&msg_app, &msg_svc_id);
+                            } else if let Some(raw_url) = msg.strip_prefix(&expected_link_prefix) {
+                                if let Ok(parsed) = validate_http_url(raw_url) {
+                                    if let Ok(rules) = msg_rules.read() {
+                                        if let Some(rule) = match_link_rule(&parsed, &rules) {
+                                            if rule.action == "in-app" {
+                                                if let Some(wv) =
+                                                    msg_app.get_webview(&service_label(&msg_svc_id))
+                                                {
+                                                    let _ = wv.navigate(parsed);
+                                                }
+                                                return Ok(());
+                                            }
+                                            open_with_rule(&parsed, &rule);
+                                            return Ok(());
+                                        }
+                                    }
+                                    open_external_clean_async(parsed.as_str());
+                                }
                             }
                         }
                     }
@@ -1405,6 +1522,7 @@ pub fn ensure_service_webview(
         notif_nonce: &notif_nonce,
         perm_mic: &service.permissions.microphone,
         perm_cam: &service.permissions.camera,
+        open_external_in_browser,
     });
 
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
@@ -2103,6 +2221,7 @@ pub fn open_popout_service_window(
         notif_nonce: &notif_nonce,
         perm_mic: &service.permissions.microphone,
         perm_cam: &service.permissions.camera,
+        open_external_in_browser,
     });
 
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
