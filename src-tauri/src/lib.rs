@@ -29,6 +29,9 @@ struct AppStateInner {
     overlay_open: bool,
     policies: RuntimePolicies,
     unread_counts: HashMap<String, u32>,
+    last_chime_at: HashMap<String, Instant>,
+    last_nonzero_unread_at: HashMap<String, Instant>,
+    last_blurred_at: Option<Instant>,
     sleeping_ids: HashSet<String>,
     popped_out_ids: HashSet<String>,
     last_active: HashMap<String, Instant>,
@@ -211,29 +214,53 @@ pub fn on_service_unread(app: &AppHandle, service_id: &str, count: u32) {
         let state = app.state::<AppState>();
         let mut inner = state.inner.lock().expect("state lock poisoned");
         let prev = inner.unread_counts.get(service_id).copied().unwrap_or(0);
+        let now = Instant::now();
+        let prev_nonzero_at = inner.last_nonzero_unread_at.get(service_id).copied();
+        if count > 0 {
+            inner
+                .last_nonzero_unread_at
+                .insert(service_id.to_string(), now);
+        }
         if prev != count {
-            inner.unread_counts.insert(service_id.to_string(), count);
-            let increased = count > prev;
-            let svc_silenced = inner.is_globally_silenced()
-                || inner
-                    .config
-                    .services
-                    .iter()
-                    .find(|s| s.id == service_id)
-                    .map(|s| {
-                        s.muted
-                            || s.hide_badge
-                            || (inner.is_in_quiet_hours() && s.mute_during_quiet_hours)
-                    })
+            // Detect web apps that flash document.title every 1-2s ("(1) WhatsApp" <-> "John sent a message"):
+            // If count drops to 0 briefly and jumps right back within 6s, treat it as title-flash jitter, not a new message!
+            let was_title_flash = prev == 0
+                && count > 0
+                && prev_nonzero_at
+                    .map(|t| now.duration_since(t) < Duration::from_secs(6))
                     .unwrap_or(false);
+            inner.unread_counts.insert(service_id.to_string(), count);
+            let increased = count > prev && !was_title_flash;
+            let (svc_silenced, svc_sound_muted) = inner
+                .config
+                .services
+                .iter()
+                .find(|s| s.id == service_id)
+                .map(|s| {
+                    let silenced = inner.is_globally_silenced()
+                        || s.muted
+                        || s.hide_badge
+                        || (inner.is_in_quiet_hours() && s.mute_during_quiet_hours);
+                    (silenced, s.sound_muted)
+                })
+                .unwrap_or((inner.is_globally_silenced(), false));
             let flash = increased && !svc_silenced && inner.config.settings.flash_taskbar_on_unread;
-            let sound =
-                if increased && !svc_silenced && inner.config.settings.notification_sound != "none"
-                {
-                    Some(inner.config.settings.notification_sound.clone())
-                } else {
-                    None
-                };
+            let on_cooldown = inner
+                .last_chime_at
+                .get(service_id)
+                .map(|t| now.duration_since(*t) < Duration::from_secs(15))
+                .unwrap_or(false);
+            let sound = if increased
+                && !svc_silenced
+                && !svc_sound_muted
+                && !on_cooldown
+                && inner.config.settings.notification_sound != "none"
+            {
+                inner.last_chime_at.insert(service_id.to_string(), now);
+                Some(inner.config.settings.notification_sound.clone())
+            } else {
+                None
+            };
             (true, flash, sound)
         } else {
             (false, false, None)
@@ -396,15 +423,27 @@ pub fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_window("main") {
         let is_visible = win.is_visible().unwrap_or(false);
         let is_minimized = win.is_minimized().unwrap_or(false);
-        let (services, active_id) = {
+        let is_focused = win.is_focused().unwrap_or(false);
+        let (services, active_id, split_id, layout, overlay_open, recently_focused) = {
             let state = app.state::<AppState>();
             let inner = state.inner.lock().expect("state lock poisoned");
+            // Clicking the Windows system tray icon briefly transfers focus to Shell_TrayWnd
+            // right before the click event fires (~50-250ms). Only treat the window as
+            // "already foreground" if it is focused right now or was blurred < 350ms ago.
+            let recent = inner
+                .last_blurred_at
+                .map(|t| t.elapsed() < Duration::from_millis(350))
+                .unwrap_or(false);
             (
                 inner.config.services.clone(),
                 inner.config.active_service_id.clone(),
+                inner.config.settings.split_service_id.clone(),
+                inner.layout(),
+                inner.overlay_open,
+                is_focused || recent,
             )
         };
-        if is_visible && !is_minimized {
+        if is_visible && !is_minimized && recently_focused {
             let _ = win.hide();
             webviews::set_all_memory_target_low(app, &services, true);
             sync_island_from_state(app);
@@ -414,14 +453,23 @@ pub fn toggle_main_window(app: &AppHandle) {
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();
-            if let Some(aid) = active_id {
-                if let Some(active_svc) = services.iter().find(|s| s.id == aid) {
+            if let Some(ref aid) = active_id {
+                if let Some(active_svc) = services.iter().find(|s| &s.id == aid) {
                     webviews::set_all_memory_target_low(
                         app,
                         std::slice::from_ref(active_svc),
                         false,
                     );
                 }
+            }
+            if !overlay_open {
+                webviews::resize_all(
+                    app,
+                    &services,
+                    active_id.as_deref(),
+                    split_id.as_deref(),
+                    &layout,
+                );
             }
             sync_island_from_state(app);
         }
@@ -449,6 +497,7 @@ struct UpdateServicePayload {
     zoom_factor: Option<f64>,
     dark_mode: Option<String>,
     muted: Option<bool>,
+    sound_muted: Option<bool>,
     desktop_notifications: Option<bool>,
     hide_badge: Option<bool>,
     mute_during_quiet_hours: Option<bool>,
@@ -507,6 +556,7 @@ async fn add_service(
             dark_mode: inner.config.settings.default_dark_mode.clone(),
             muted: false,
             audio_muted: false,
+            sound_muted: false,
             desktop_notifications: true,
             hide_badge: false,
             mute_during_quiet_hours: false,
@@ -842,6 +892,9 @@ async fn update_service(
         }
         if let Some(m) = payload.muted {
             svc.muted = m;
+        }
+        if let Some(sm) = payload.sound_muted {
+            svc.sound_muted = sm;
         }
         if let Some(dn) = payload.desktop_notifications {
             svc.desktop_notifications = dn;
@@ -2387,6 +2440,9 @@ pub fn run() {
                     overlay_open: false,
                     policies: policies.clone(),
                     unread_counts: HashMap::new(),
+                    last_chime_at: HashMap::new(),
+                    last_nonzero_unread_at: HashMap::new(),
+                    last_blurred_at: None,
                     sleeping_ids: initial_sleeping.clone(),
                     popped_out_ids: HashSet::new(),
                     last_active,
@@ -2582,6 +2638,11 @@ pub fn run() {
                             &metrics,
                         );
                         sync_island_from_state(&evt_handle);
+                    }
+                    WindowEvent::Focused(false) => {
+                        let state = evt_handle.state::<AppState>();
+                        let mut inner = state.inner.lock().expect("state lock poisoned");
+                        inner.last_blurred_at = Some(Instant::now());
                     }
                     WindowEvent::Focused(true) => {
                         let state = evt_handle.state::<AppState>();

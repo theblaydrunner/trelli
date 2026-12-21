@@ -2,6 +2,14 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.4.6] - 2026-12-21
+### Fixed
+- **Eliminated Repeating Notification Chime Loop (`lib.rs`, `config.rs`):** Fixed web apps that flash `document.title` (`(1) WhatsApp` ↔ `New message`) repeatedly triggering Trelli's Web Audio chime every 1–2 seconds. Added title-flash anti-bounce (6s window) + a 15-second per-service chime cooldown, and changed the default global chime to `None (Silent)` so apps use their own native sounds unless you opt into Trelli's chime.
+- **Single-Click System Tray Restore (`lib.rs`):** Clicking the system tray icon when Trelli is visible *behind* another window now brings Trelli straight to the front on the very first click (instead of hiding it on click #1 and requiring click #2). Only hides to tray when Trelli is already in the foreground.
+
+### Added
+- **Consolidated Per-App Audio & Chime Controls (`index.html`, `main.ts`):** Added a **Per-App Audio & Chime Controls** panel inside *Settings → Audio & Video* (Mute tab audio & Mute alert chime per service) and added **Mute / Unmute alert chime** to each service's right-click **`<Service> settings ▸`** submenu.
+
 ## [1.4.5] - 2026-12-19
 ### Improved
 - **Light-Mode Transparent App Icon (Zero Black Border):** Replaced the `.exe` / Start Menu / Windows Taskbar icon with a crisp light-mode frosted-glass Trelli icon on a 100% transparent background (multi-resolution lossless PNG-in-ICO `16..256px`), eliminating the dark outer border on Start Menu & Desktop shortcuts.

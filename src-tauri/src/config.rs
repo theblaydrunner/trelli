@@ -98,6 +98,9 @@ pub struct ServiceInstance {
     pub muted: bool,
     #[serde(default)]
     pub audio_muted: bool,
+    /// Mute Trelli's notification chime for this specific service.
+    #[serde(default)]
+    pub sound_muted: bool,
     /// Allow this service to fire native Windows toast notifications via WebView2.
     #[serde(default = "default_true")]
     pub desktop_notifications: bool,
@@ -366,7 +369,7 @@ fn default_quiet_end() -> String {
 }
 
 fn default_notif_sound() -> String {
-    "glass-drop".to_string()
+    "none".to_string()
 }
 
 fn default_sleep_mode() -> String {
@@ -1269,6 +1272,7 @@ mod tests {
             dark_mode: "native-dark".into(),
             muted: false,
             audio_muted: false,
+            sound_muted: false,
             desktop_notifications: true,
             hide_badge: false,
             mute_during_quiet_hours: false,
@@ -1311,6 +1315,7 @@ mod tests {
             dark_mode: "native-dark".into(),
             muted: false,
             audio_muted: false,
+            sound_muted: false,
             desktop_notifications: true,
             hide_badge: false,
             mute_during_quiet_hours: false,

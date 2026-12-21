@@ -43,6 +43,7 @@ export interface ServiceInstance {
   darkMode: DarkModePolicy;
   muted: boolean;
   audioMuted: boolean;
+  soundMuted?: boolean;
   desktopNotifications: boolean;
   hideBadge: boolean;
   muteDuringQuietHours: boolean;

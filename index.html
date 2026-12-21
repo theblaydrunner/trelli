@@ -1116,24 +1116,30 @@
               <h3>Audio &amp; Video</h3>
 
               <div class="settings-group">
-                <div class="settings-group-header">Notification Sound</div>
+                <div class="settings-group-header">Notification Sound &amp; Per-App Audio</div>
 
                 <div class="setting-row">
                   <div>
-                    <div class="setting-title">Message alert chime</div>
-                    <div class="setting-desc">Plays when an unmuted service receives a new message (routed to your chosen speaker).</div>
+                    <div class="setting-title">Trelli message alert chime</div>
+                    <div class="setting-desc">Optional extra chime when an unmuted service gets a new message (15s anti-spam cooldown). Leave on <strong>None (Silent)</strong> to use each app's own native sound only.</div>
                   </div>
                   <div class="dnd-controls">
                     <select id="set-notif-sound" class="select-input">
+                      <option value="none">None (Silent)</option>
                       <option value="glass-drop">Glass Drop</option>
                       <option value="soft-ping">Soft Ping</option>
                       <option value="double-chime">Double Chime</option>
                       <option value="subtle-pop">Subtle Pop</option>
                       <option value="retro-bell">Retro Bell</option>
-                      <option value="none">None (Silent)</option>
                     </select>
                     <button type="button" id="btn-test-notif-sound" class="primary-btn">Test</button>
                   </div>
+                </div>
+
+                <div class="setting-block">
+                  <div class="setting-title">Per-App Audio &amp; Chime Controls</div>
+                  <div class="setting-desc" style="margin-bottom:8px">Mute tab audio (videos/calls/native site sounds) or Trelli's alert chime individually per service. Also available by right-clicking any service icon.</div>
+                  <div id="per-app-audio-list" class="settings-svc-list"></div>
                 </div>
               </div>
 

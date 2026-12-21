@@ -84,7 +84,7 @@ let state: AppStateSnapshot = {
     linkRules: [],
     ecoMode: false,
     lazyStartup: false,
-    notificationSound: "glass-drop",
+    notificationSound: "none",
     preferredMicId: null,
     preferredCamId: null,
     preferredSpeakerId: null,
@@ -149,6 +149,7 @@ const svcEditDesktopNotifEl = document.getElementById("svc-edit-desktop-notif") 
 const svcEditHideBadgeEl = document.getElementById("svc-edit-hide-badge") as HTMLInputElement;
 const svcEditMutedEl = document.getElementById("svc-edit-muted") as HTMLInputElement;
 const perAppNotifListEl = document.getElementById("per-app-notif-list")!;
+const perAppAudioListEl = document.getElementById("per-app-audio-list")!;
 const svcEditQuietEl = document.getElementById("svc-edit-quiet") as HTMLInputElement;
 const svcEditSleepEl = document.getElementById("svc-edit-sleep") as HTMLSelectElement;
 const svcEditSleepCustomEl = document.getElementById("svc-edit-sleep-custom") as HTMLInputElement;
@@ -1393,7 +1394,7 @@ function renderSettingsModal() {
     b.classList.toggle("active", b.dataset.sleep === (state.settings.sleepMode || "deep"));
   });
   setDefaultSleepEl.value = String(state.settings.defaultAutoSleepSeconds || 0);
-  setNotifSoundEl.value = state.settings.notificationSound || "glass-drop";
+  setNotifSoundEl.value = state.settings.notificationSound || "none";
   setDownloadDirEl.value = state.settings.downloadDir ?? "";
   setUiFontEl.value = state.settings.uiFont || "theme-default";
   setAdblockRulesEl.value = (state.settings.adblockCustomRules || []).join("\n");
@@ -1508,6 +1509,49 @@ function renderSettingsModal() {
         await quickUpdateServiceField(svc, { hideBadge: checked });
       });
       perAppNotifListEl.appendChild(row);
+    }
+  }
+
+  perAppAudioListEl.innerHTML = "";
+  if (state.services.length === 0) {
+    perAppAudioListEl.innerHTML = `<p class="muted">Add services to manage per-app audio and alert chimes.</p>`;
+  } else {
+    for (const svc of state.services) {
+      const row = document.createElement("div");
+      row.className = "settings-svc-row";
+      const tabMuted = Boolean(svc.audioMuted);
+      const chimeMuted = Boolean(svc.soundMuted);
+      row.innerHTML = `
+        <div class="settings-svc-left">
+          <div class="catalog-icon" style="--svc-color:${safeCssHexColor(svc.iconColor)}">
+            ${renderServiceGlyph(svc.catalogId, svc.iconLabel)}
+          </div>
+          <div style="min-width:0">
+            <div class="catalog-name">${svc.emojiTag ? `${escapeHtml(svc.emojiTag)} ` : ""}${escapeHtml(svc.name)}</div>
+            <div class="settings-svc-url">${tabMuted ? "🔇 Tab audio muted" : "🔊 Tab audio on"} · ${chimeMuted ? "Chime muted" : "Chime allowed"}</div>
+          </div>
+        </div>
+        <div class="svc-row-badges" style="gap:10px">
+          <label class="inline-check" title="Mute all audio played inside this web app">
+            <input type="checkbox" class="js-audio-tab-mute" ${tabMuted ? "checked" : ""} />
+            <span>Mute tab</span>
+          </label>
+          <label class="inline-check" title="Mute Trelli's extra notification chime for this app">
+            <input type="checkbox" class="js-audio-chime-mute" ${chimeMuted ? "checked" : ""} />
+            <span>Mute chime</span>
+          </label>
+        </div>
+      `;
+      row.querySelector<HTMLInputElement>(".js-audio-tab-mute")!.addEventListener("change", async () => {
+        state = await invoke<AppStateSnapshot>("toggle_service_audio_mute", { id: svc.id });
+        renderSidebar();
+        renderSettingsModal();
+      });
+      row.querySelector<HTMLInputElement>(".js-audio-chime-mute")!.addEventListener("change", (ev) => {
+        const checked = (ev.target as HTMLInputElement).checked;
+        void quickUpdateServiceField(svc, { soundMuted: checked });
+      });
+      perAppAudioListEl.appendChild(row);
     }
   }
 
@@ -1703,6 +1747,13 @@ async function openServiceContextMenu(svc: ServiceInstance, x: number, y: number
         await closeAllOverlays();
         state = await invoke<AppStateSnapshot>("toggle_service_audio_mute", { id: svc.id });
         renderSidebar();
+      },
+    },
+    {
+      label: svc.soundMuted ? "Unmute alert chime" : "Mute alert chime",
+      onClick: async () => {
+        await closeAllOverlays();
+        await quickUpdateServiceField(svc, { soundMuted: !svc.soundMuted });
       },
     },
     {
@@ -1955,7 +2006,7 @@ async function openTitlebarContextMenu(x: number, y: number) {
 
 async function quickUpdateServiceField(
   svc: ServiceInstance,
-  patch: Partial<{ desktopNotifications: boolean; hideBadge: boolean; muted: boolean }>
+  patch: Partial<{ desktopNotifications: boolean; hideBadge: boolean; muted: boolean; soundMuted: boolean }>
 ) {
   state = await invoke<AppStateSnapshot>("update_service", {
     payload: {
@@ -1966,6 +2017,7 @@ async function quickUpdateServiceField(
       zoomFactor: svc.zoomFactor,
       darkMode: svc.darkMode,
       muted: patch.muted ?? svc.muted,
+      soundMuted: patch.soundMuted ?? Boolean(svc.soundMuted),
       desktopNotifications: patch.desktopNotifications ?? svc.desktopNotifications !== false,
       hideBadge: patch.hideBadge ?? Boolean(svc.hideBadge),
       muteDuringQuietHours: svc.muteDuringQuietHours,
