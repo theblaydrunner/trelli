@@ -1456,6 +1456,107 @@ fn attach_native_hooks(
 ) {
 }
 
+#[cfg(windows)]
+fn attach_popup_media_hooks(
+    win: &tauri::WebviewWindow,
+    policies: RuntimePolicies,
+    service_id: String,
+    service_base: String,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Controller2, COREWEBVIEW2_COLOR, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY,
+    };
+    use webview2_com::{take_pwstr, PermissionRequestedEventHandler};
+    use windows::core::{Interface, PWSTR};
+
+    let _ = win.with_webview(move |platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        if let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() {
+            let _ = ctrl2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                A: 255,
+                R: 17,
+                G: 19,
+                B: 24,
+            });
+        }
+        let _ = controller.NotifyParentWindowPositionChanged();
+
+        if let Ok(core) = controller.CoreWebView2() {
+            let allow_media = policies.allow_media_calls.clone();
+            let perms_map = policies.service_permissions.clone();
+            let svc_id = service_id.clone();
+            let svc_base = service_base.clone();
+            let mut perm_token = 0i64;
+            let perm_handler =
+                PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let mut kind = Default::default();
+                    if args.PermissionKind(&mut kind).is_ok() {
+                        let is_media = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA;
+                        let is_clip = kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
+                        let is_notif = kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS;
+                        if is_media || is_clip || is_notif {
+                            let mut uri_ptr = PWSTR::null();
+                            let host_ok = if args.Uri(&mut uri_ptr).is_ok() {
+                                let uri = take_pwstr(uri_ptr);
+                                Url::parse(&uri)
+                                    .ok()
+                                    .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+                                    .map(|h| is_auth_or_companion_host(&h, &svc_base))
+                                    .unwrap_or(false)
+                            } else {
+                                false
+                            };
+                            let svc_perms = perms_map
+                                .read()
+                                .ok()
+                                .and_then(|m| m.get(&svc_id).cloned())
+                                .unwrap_or_default();
+                            let explicit = if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+                                svc_perms.microphone.as_str()
+                            } else if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+                                svc_perms.camera.as_str()
+                            } else if is_clip {
+                                svc_perms.clipboard_read.as_str()
+                            } else {
+                                svc_perms.notifications.as_str()
+                            };
+                            let state = if explicit == "deny" {
+                                COREWEBVIEW2_PERMISSION_STATE_DENY
+                            } else if host_ok && is_media && allow_media.load(Ordering::Relaxed) {
+                                // Video/voice call popups (e.g. Messenger groupcall, WhatsApp/Teams call)
+                                // auto-grant camera & mic when global media calls are enabled and not denied.
+                                COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                            } else if host_ok && explicit == "allow" {
+                                COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                            } else {
+                                COREWEBVIEW2_PERMISSION_STATE_DEFAULT
+                            };
+                            let _ = args.SetState(state);
+                        }
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_PermissionRequested(&perm_handler, &mut perm_token);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn attach_popup_media_hooks(
+    _win: &tauri::WebviewWindow,
+    _policies: RuntimePolicies,
+    _service_id: String,
+    _service_base: String,
+) {
+}
+
 pub fn ensure_service_webview(
     app: &AppHandle,
     service: &ServiceInstance,
@@ -1493,6 +1594,9 @@ pub fn ensure_service_webview(
     let nav_rules = policies.link_rules.clone();
     let popup_base = service_base;
     let popup_rules = policies.link_rules.clone();
+    let popup_policies = policies.clone();
+    let popup_service_id = service.id.clone();
+    let popup_service_name = service.name.clone();
     let popup_app = app.clone();
     let popup_label = label.clone();
     let mic_pref = policies
@@ -1552,7 +1656,7 @@ pub fn ensure_service_webview(
                 false
             }
         })
-        .on_new_window(move |url, _features| {
+        .on_new_window(move |url, features| {
             if let Ok(rules) = popup_rules.read() {
                 if let Some(rule) = match_link_rule(&url, &rules) {
                     if rule.action == "in-app" {
@@ -1567,24 +1671,58 @@ pub fn ensure_service_webview(
             }
 
             if should_keep_in_webview(&url, &popup_base) {
-                let is_oauth_or_call_popup = url
-                    .host_str()
-                    .map(|h| {
-                        let l = h.to_ascii_lowercase();
-                        let p = url.path().to_ascii_lowercase();
-                        (l.starts_with("accounts.") && is_google_domain(&l))
-                            || host_matches(&l, "login.microsoftonline.com")
-                            || host_matches(&l, "login.microsoft.com")
-                            || host_matches(&l, "login.live.com")
-                            || host_matches(&l, "appleid.apple.com")
-                            || host_matches(&l, "auth.openai.com")
-                            || (popup_base == "messenger.com" && host_matches(&l, "facebook.com"))
-                            || p.contains("call")
-                            || p.contains("groupcall")
-                    })
-                    .unwrap_or(false);
+                let is_about_blank = url.scheme() == "about";
+                let is_call_popup = url.path().to_ascii_lowercase().contains("call")
+                    || url.path().to_ascii_lowercase().contains("groupcall")
+                    || url.path().to_ascii_lowercase().contains("rtc");
+                let is_oauth_or_call_popup = is_about_blank
+                    || is_call_popup
+                    || url
+                        .host_str()
+                        .map(|h| {
+                            let l = h.to_ascii_lowercase();
+                            (l.starts_with("accounts.") && is_google_domain(&l))
+                                || host_matches(&l, "login.microsoftonline.com")
+                                || host_matches(&l, "login.microsoft.com")
+                                || host_matches(&l, "login.live.com")
+                                || host_matches(&l, "appleid.apple.com")
+                                || host_matches(&l, "auth.openai.com")
+                                || (popup_base == "messenger.com"
+                                    && host_matches(&l, "facebook.com"))
+                        })
+                        .unwrap_or(false);
 
                 if is_oauth_or_call_popup {
+                    // Use a real managed Tauri WebviewWindow linked via window_features(features)
+                    // so call popups (e.g. Messenger video calls) preserve window.opener, get an
+                    // opaque DirectComposition background, and have camera/mic PermissionRequested hooked!
+                    if let Ok(blank) = "about:blank".parse::<Url>() {
+                        let win_label = format!("popup-{}", Uuid::new_v4());
+                        let title = if is_call_popup {
+                            format!("{} Call — Trelli", popup_service_name)
+                        } else {
+                            format!("{} — Trelli", popup_service_name)
+                        };
+                        if let Ok(win) = WebviewWindowBuilder::new(
+                            &popup_app,
+                            &win_label,
+                            WebviewUrl::External(blank),
+                        )
+                        .title(title)
+                        .inner_size(980.0, 680.0)
+                        .min_inner_size(420.0, 360.0)
+                        .window_features(features)
+                        .build()
+                        {
+                            attach_popup_media_hooks(
+                                &win,
+                                popup_policies.clone(),
+                                popup_service_id.clone(),
+                                popup_base.clone(),
+                            );
+                            return NewWindowResponse::Create { window: win };
+                        }
+                    }
                     return NewWindowResponse::Allow;
                 }
 

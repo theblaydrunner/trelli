@@ -2,6 +2,10 @@
 
 All notable changes to **Trelli** will be documented in this file.
 
+## [1.4.7] - 2026-12-29
+### Fixed
+- **Messenger & Chat Video Call Grey Screen (`webviews.rs`):** Upgraded call/groupcall and `about:blank` popups from bare unmanaged WebView2 popups (`NewWindowResponse::Allow`) to managed Tauri `WebviewWindow` popups linked via `window_features(features)` (`NewWindowResponse::Create`), preserving `window.opener`, enforcing an opaque DirectComposition background, and attaching full camera & microphone `PermissionRequested` handling so Messenger, WhatsApp, and Teams video calls render and connect cleanly.
+
 ## [1.4.6] - 2026-12-21
 ### Fixed
 - **Eliminated Repeating Notification Chime Loop (`lib.rs`, `config.rs`):** Fixed web apps that flash `document.title` (`(1) WhatsApp` ↔ `New message`) repeatedly triggering Trelli's Web Audio chime every 1–2 seconds. Added title-flash anti-bounce (6s window) + a 15-second per-service chime cooldown, and changed the default global chime to `None (Silent)` so apps use their own native sounds unless you opt into Trelli's chime.
